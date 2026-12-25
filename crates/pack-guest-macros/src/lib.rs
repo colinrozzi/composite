@@ -1725,6 +1725,13 @@ pub fn import_from(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 ///
 /// The file path is relative to the crate's `CARGO_MANIFEST_DIR`.
+///
+/// # Type names
+///
+/// Every type a signature names must be built in or declared in the
+/// `pack_types!` text, before the function that uses it: Rust types aren't
+/// visible here. An undeclared name, or a generic with the wrong number of
+/// arguments, is a compile error. Use `value` for a dynamically typed value.
 #[proc_macro]
 pub fn pack_types(input: TokenStream) -> TokenStream {
     let input_str = input.to_string();
@@ -1862,6 +1869,11 @@ fn parse_and_encode_metadata(input: &str) -> Result<Vec<u8>, String> {
         }
     }
 
+    let param_names: Vec<String> = type_params.iter().map(|tp| tp.name.clone()).collect();
+    for td in &types {
+        metadata::check_typedef(td, &types, &param_names)?;
+    }
+
     Ok(metadata::encode_metadata(&imports, &exports, &type_params))
 }
 
@@ -1987,22 +1999,25 @@ fn parse_func_sigs_into(
 
         let func = pact_parser::parse_func_signature(parser, name).map_err(|e| e.to_string())?;
 
-        let sig_params: Vec<(String, metadata::TypeDesc)> = func
+        let type_desc = |t: &pact_parser::Type| {
+            metadata::signature_type_to_type_desc(t, &local_types, params).map_err(|e| {
+                if iface.is_empty() {
+                    format!("in `{}`: {e}", func.name)
+                } else {
+                    format!("in `{iface}.{}`: {e}", func.name)
+                }
+            })
+        };
+        let sig_params = func
             .params
             .iter()
-            .map(|(n, t)| {
-                (
-                    n.clone(),
-                    metadata::pact_type_to_type_desc_scoped(t, &local_types, params),
-                )
-            })
-            .collect();
-
-        let results: Vec<metadata::TypeDesc> = func
+            .map(|(n, t)| Ok((n.clone(), type_desc(t)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let results = func
             .results
             .iter()
-            .map(|t| metadata::pact_type_to_type_desc_scoped(t, &local_types, params))
-            .collect();
+            .map(type_desc)
+            .collect::<Result<Vec<_>, String>>()?;
 
         sigs.push(metadata::FuncSig {
             interface: iface,
@@ -2013,6 +2028,11 @@ fn parse_func_sigs_into(
 
         parser.accept_symbol(',');
         parser.accept_symbol(';');
+    }
+
+    // Only this block's own typedefs; the enclosing scope checks the rest.
+    for td in &local_types[types.len()..] {
+        metadata::check_typedef(td, &local_types, params)?;
     }
     Ok(())
 }
@@ -2264,26 +2284,16 @@ mod tests {
                     do-a: func(s: shape) -> string
                 }
                 ns:pkg/b {
-                    // No `shape` typedef here — `shape` should remain unresolved.
+                    // No `shape` typedef here, so this `shape` is undeclared.
                     do-b: func(s: shape) -> string
                 }
             }
         "#;
 
-        let mut sigs = Vec::new();
-        let tokens = pact_parser::tokenize(src).expect("tokenize");
-        let mut parser = pact_parser::make_parser(tokens);
-        parser.accept_ident("imports");
-        parser.expect_symbol('{').expect("imports {");
-        parse_import_sigs(&mut parser, &mut sigs, &[], &[]).expect("import sigs");
-
-        let iface_hashes = metadata::compute_interface_hashes(&sigs);
-        let h_a = iface_hashes.iter().find(|h| h.name == "ns:pkg/a").unwrap();
-        let h_b = iface_hashes.iter().find(|h| h.name == "ns:pkg/b").unwrap();
-
-        // `a` resolves `shape` structurally; `b` falls back to opaque (HASH_SELF_REF
-        // via TypeDesc::Value). The hashes must differ.
-        assert_ne!(h_a.hash, h_b.hash);
+        assert_eq!(
+            parse_and_encode_metadata(src).unwrap_err(),
+            format!("in `ns:pkg/b.do-b`: {}", unknown("shape"))
+        );
     }
 
     /// Top-level typedefs remain visible inside imports/exports interface blocks.
@@ -2411,5 +2421,132 @@ mod tests {
             decoded_type_params(&bytes).is_empty(),
             "a `type x = ...` alias must not be read as an interface parameter"
         );
+    }
+
+    // ========================================================================
+    // Unknown type names and wrong generic arity are errors, never `value`
+    // ========================================================================
+
+    fn unknown(name: &str) -> String {
+        format!("unknown type `{name}` (a type must be declared before the function that uses it)")
+    }
+
+    fn export_err(types: &str, ty: &str) -> String {
+        let src = format!("{types}\nexports {{ f: func(x: {ty}) -> s64 }}");
+        parse_and_encode_metadata(&src).expect_err(ty)
+    }
+
+    #[test]
+    fn unknown_type_name_is_an_error() {
+        for ty in [
+            "strng",
+            "list<strng>",
+            "option<strng>",
+            "set<strng>",
+            "map<string, strng>",
+            "map<strng, string>",
+            "tuple<u8, strng>",
+            "result<strng, string>",
+            "result<_, strng>",
+            "strng<u8>",
+            "boxed<strng>",
+        ] {
+            assert_eq!(
+                export_err("type boxed<t> = list<t>", ty),
+                format!("in `f`: {}", unknown("strng")),
+                "{ty}"
+            );
+        }
+
+        let result = parse_and_encode_metadata("exports { f: func() -> strng }");
+        assert_eq!(result.unwrap_err(), format!("in `f`: {}", unknown("strng")));
+        let import = parse_and_encode_metadata("imports { m { f: func(x: strng) } }");
+        assert_eq!(
+            import.unwrap_err(),
+            format!("in `m.f`: {}", unknown("strng"))
+        );
+    }
+
+    #[test]
+    fn unknown_type_name_in_a_typedef_is_an_error() {
+        for def in [
+            "type foo = strng",
+            "record foo { a: strng }",
+            "variant foo { a(strng) }",
+            "record foo<t> { a: t, b: strng }",
+        ] {
+            // Whether or not a function uses the type, at either scope.
+            for src in [
+                def.to_string(),
+                format!("exports {{ m {{ {def} f: func() }} }}"),
+            ] {
+                assert_eq!(
+                    parse_and_encode_metadata(&src).expect_err(&src),
+                    "in type `foo`: unknown type `strng`"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn typedefs_may_refer_to_later_typedefs_and_themselves() {
+        for src in [
+            "record a { b: b } record b { x: u8 } exports { f: func(a: a) }",
+            "exports { m { record a { b: b } record b { x: u8 } f: func(a: a) } }",
+            "variant sexpr { num(s64), lst(list<self>) } exports { f: func(a: sexpr) }",
+        ] {
+            parse_and_encode_metadata(src).expect(src);
+        }
+    }
+
+    #[test]
+    fn wrong_generic_arity_is_an_error() {
+        let types = "record pair<a, b> { first: a, second: b } record point { x: s32 }";
+        for (ty, msg) in [
+            ("pair", "type `pair` takes 2 type arguments, got 0"),
+            ("pair<u8>", "type `pair` takes 2 type arguments, got 1"),
+            (
+                "pair<u8, u8, u8>",
+                "type `pair` takes 2 type arguments, got 3",
+            ),
+            ("point<u8>", "type `point` takes 0 type arguments, got 1"),
+            ("value<u8>", "type `value` takes 0 type arguments, got 1"),
+        ] {
+            assert_eq!(export_err(types, ty), format!("in `f`: {msg}"));
+        }
+        assert_eq!(
+            parse_and_encode_metadata(&format!("{types} type p = pair<u8>")).unwrap_err(),
+            "in type `p`: type `pair` takes 2 type arguments, got 1"
+        );
+        // Built-in generics are checked while parsing.
+        for ty in [
+            "list",
+            "list<>",
+            "list<u8, u8>",
+            "option<u8, u8>",
+            "set<u8, u8>",
+            "map<u8>",
+            "map<u8,>",
+            "map<u8, u8, u8>",
+            "result<u8>",
+            "result<u8, u8, u8>",
+        ] {
+            let name = ty.split('<').next().unwrap();
+            let err = export_err("", ty);
+            assert!(err.contains(&format!("`{name}` takes ")), "{ty}: {err}");
+        }
+    }
+
+    /// `value` is a real type, and an interface parameter stays a named ref even
+    /// inside a type definition (it used to turn into `value` there).
+    #[test]
+    fn value_and_interface_params_still_resolve() {
+        parse_and_encode_metadata("exports { f: func(x: value) -> value }").expect("value");
+
+        let bytes = parse_and_encode_metadata(
+            "type s: serializable record st { inner: s } exports { f: func(x: st) }",
+        )
+        .expect("param in record");
+        assert!(String::from_utf8_lossy(&bytes).contains("TypeRef"));
     }
 }

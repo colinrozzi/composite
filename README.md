@@ -175,6 +175,12 @@ pub struct MyState {
 }
 
 pack_types! {
+    // Types named in a signature must be declared here too.
+    record my-state {
+        name: string,
+        count: u32,
+    }
+
     exports {
         init: func(state: value) -> result<my-state, string>,
         greet: func(state: my-state, name: string) -> result<tuple<my-state, string>, string>,

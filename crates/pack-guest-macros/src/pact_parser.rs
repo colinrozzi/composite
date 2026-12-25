@@ -1516,15 +1516,15 @@ pub(crate) fn parse_type(parser: &mut Parser) -> Result<Type, ParseError> {
         "string" => Ok(Type::String),
         "self" => Ok(Type::SelfRef),
         "list" => {
-            parser.expect_symbol('<')?;
+            expect_in_type_args(parser, "list", 1, '<')?;
             let inner = parse_type(parser)?;
-            parser.expect_symbol('>')?;
+            expect_in_type_args(parser, "list", 1, '>')?;
             Ok(Type::List(Box::new(inner)))
         }
         "option" => {
-            parser.expect_symbol('<')?;
+            expect_in_type_args(parser, "option", 1, '<')?;
             let inner = parse_type(parser)?;
-            parser.expect_symbol('>')?;
+            expect_in_type_args(parser, "option", 1, '>')?;
             Ok(Type::Option(Box::new(inner)))
         }
         "tuple" => {
@@ -1543,31 +1543,31 @@ pub(crate) fn parse_type(parser: &mut Parser) -> Result<Type, ParseError> {
             Ok(Type::Tuple(items))
         }
         "result" => {
-            parser.expect_symbol('<')?;
+            expect_in_type_args(parser, "result", 2, '<')?;
             let ok = parse_optional_type(parser)?;
-            parser.expect_symbol(',')?;
+            expect_in_type_args(parser, "result", 2, ',')?;
             let err = parse_optional_type(parser)?;
-            parser.expect_symbol('>')?;
+            expect_in_type_args(parser, "result", 2, '>')?;
             Ok(Type::Result {
                 ok: ok.map(Box::new),
                 err: err.map(Box::new),
             })
         }
         "map" => {
-            parser.expect_symbol('<')?;
+            expect_in_type_args(parser, "map", 2, '<')?;
             let key = parse_type(parser)?;
-            parser.expect_symbol(',')?;
+            expect_in_type_args(parser, "map", 2, ',')?;
             let value = parse_type(parser)?;
-            parser.expect_symbol('>')?;
+            expect_in_type_args(parser, "map", 2, '>')?;
             Ok(Type::Map {
                 key: Box::new(key),
                 value: Box::new(value),
             })
         }
         "set" => {
-            parser.expect_symbol('<')?;
+            expect_in_type_args(parser, "set", 1, '<')?;
             let elem = parse_type(parser)?;
-            parser.expect_symbol('>')?;
+            expect_in_type_args(parser, "set", 1, '>')?;
             Ok(Type::Set(Box::new(elem)))
         }
         _ => {
@@ -1581,6 +1581,29 @@ pub(crate) fn parse_type(parser: &mut Parser) -> Result<Type, ParseError> {
             }
         }
     }
+}
+
+/// Expect `symbol` (`<`, `,` or `>`) in the argument list of the built-in
+/// generic `name`, which takes `arity` arguments; `<` and `,` must be followed
+/// by an argument. The error names the type.
+fn expect_in_type_args(
+    parser: &mut Parser,
+    name: &str,
+    arity: usize,
+    symbol: char,
+) -> Result<(), ParseError> {
+    let expected = if !parser.accept_symbol(symbol) {
+        format!("'{symbol}'")
+    } else if symbol != '>' && parser.peek_is_symbol('>') {
+        "a type".to_string()
+    } else {
+        return Ok(());
+    };
+    let s = if arity == 1 { "" } else { "s" };
+    Err(ParseError::new(format!(
+        "`{name}` takes {arity} type argument{s}: expected {expected}, got {:?}",
+        parser.peek()
+    )))
 }
 
 fn parse_optional_type(parser: &mut Parser) -> Result<Option<Type>, ParseError> {

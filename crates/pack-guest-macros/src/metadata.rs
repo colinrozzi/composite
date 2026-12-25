@@ -3,6 +3,7 @@
 //! Converts type descriptors to `packr_abi::Value` and encodes to CGRF bytes.
 //! Also computes Merkle-tree hashes for type compatibility checking.
 
+use crate::pact_parser::{Type, TypeDef};
 use packr_abi::{
     encode, hash_function, hash_interface, hash_list, hash_map, hash_option, hash_record,
     hash_result, hash_set, hash_tuple, hash_variant, Binding, TypeHash, Value, ValueType,
@@ -480,131 +481,223 @@ fn type_param_to_value(tp: &TypeParam) -> Value {
     }
 }
 
-/// Convert a Pact parser Type to a TypeDesc (no generic parameters in scope).
-pub fn pact_type_to_type_desc(
-    ty: &crate::pact_parser::Type,
-    types: &[crate::pact_parser::TypeDef],
-) -> TypeDesc {
-    pact_type_to_type_desc_scoped(ty, types, &[])
+/// Find the definition of `name` applied to `args` type arguments. A name that
+/// isn't declared, or is declared with another number of parameters, is an
+/// error: publishing it as anything else would publish the wrong interface.
+fn resolve_typedef<'a>(
+    name: &str,
+    args: usize,
+    types: &'a [TypeDef],
+    params: &[std::string::String],
+) -> Result<&'a TypeDef, std::string::String> {
+    if let Some(td) = types
+        .iter()
+        .find(|td| td.name() == name && td.type_params().len() == args)
+    {
+        return Ok(td);
+    }
+    let declared = types.iter().find(|td| td.name() == name);
+    let arity = match declared {
+        Some(td) => td.type_params().len(),
+        None if name == "value" || params.iter().any(|p| p == name) => 0,
+        None => return Err(format!("unknown type `{name}`")),
+    };
+    let s = if arity == 1 { "" } else { "s" };
+    Err(format!(
+        "type `{name}` takes {arity} type argument{s}, got {args}"
+    ))
 }
 
-/// Like [`pact_type_to_type_desc`], but a `Named` whose name is one of `params`
-/// (the enclosing interface's generic parameters) becomes a `TypeDesc::Ref`
-/// preserving the name — so the host decodes it as `Type::Ref(name)` and
-/// compose-time unification can bind it. Non-parameter names are unchanged, so
-/// this is transparent for non-generic signatures.
-pub fn pact_type_to_type_desc_scoped(
-    ty: &crate::pact_parser::Type,
-    types: &[crate::pact_parser::TypeDef],
+/// Check that every type named in `td`'s body is declared, whether or not a
+/// function uses `td`. `types` and `params` are what's in scope around it.
+pub fn check_typedef(
+    td: &TypeDef,
+    types: &[TypeDef],
     params: &[std::string::String],
-) -> TypeDesc {
+) -> Result<(), std::string::String> {
+    let mut scope = td.type_params().to_vec();
+    scope.extend_from_slice(params);
+    let checked = match td {
+        TypeDef::Alias { ty, .. } => check_type(ty, types, &scope),
+        TypeDef::Record { fields, .. } => fields
+            .iter()
+            .try_for_each(|(_, t)| check_type(t, types, &scope)),
+        TypeDef::Variant { cases, .. } => cases
+            .iter()
+            .filter_map(|c| c.payload.as_ref())
+            .try_for_each(|t| check_type(t, types, &scope)),
+        TypeDef::Enum { .. } | TypeDef::Flags { .. } => Ok(()),
+    };
+    checked.map_err(|e| format!("in type `{}`: {e}", td.name()))
+}
+
+/// Check the names in `ty` without expanding the definitions they refer to, so
+/// this terminates on recursive types.
+fn check_type(
+    ty: &Type,
+    types: &[TypeDef],
+    params: &[std::string::String],
+) -> Result<(), std::string::String> {
     match ty {
-        crate::pact_parser::Type::Bool => TypeDesc::Bool,
-        crate::pact_parser::Type::U8 => TypeDesc::U8,
-        crate::pact_parser::Type::U16 => TypeDesc::U16,
-        crate::pact_parser::Type::U32 => TypeDesc::U32,
-        crate::pact_parser::Type::U64 => TypeDesc::U64,
-        crate::pact_parser::Type::S8 => TypeDesc::S8,
-        crate::pact_parser::Type::S16 => TypeDesc::S16,
-        crate::pact_parser::Type::S32 => TypeDesc::S32,
-        crate::pact_parser::Type::S64 => TypeDesc::S64,
-        crate::pact_parser::Type::F32 => TypeDesc::F32,
-        crate::pact_parser::Type::F64 => TypeDesc::F64,
-        crate::pact_parser::Type::Char => TypeDesc::Char,
-        crate::pact_parser::Type::String => TypeDesc::String,
-        crate::pact_parser::Type::List(inner) => TypeDesc::List(Box::new(
-            pact_type_to_type_desc_scoped(inner, types, params),
-        )),
-        crate::pact_parser::Type::Option(inner) => TypeDesc::Option(Box::new(
-            pact_type_to_type_desc_scoped(inner, types, params),
-        )),
-        crate::pact_parser::Type::Result { ok, err } => TypeDesc::Result {
-            // `_` maps to Bool for ok / String for err to match the handler-side
-            // pact parser's convention (see `parse_result` in pack/src/parser/pact.rs).
-            // Semantically odd, but the two sides must agree on the hash.
-            ok: Box::new(ok.as_ref().map_or(TypeDesc::Bool, |t| {
-                pact_type_to_type_desc_scoped(t, types, params)
-            })),
-            err: Box::new(err.as_ref().map_or(TypeDesc::String, |t| {
-                pact_type_to_type_desc_scoped(t, types, params)
-            })),
-        },
-        crate::pact_parser::Type::Tuple(items) => TypeDesc::Tuple(
-            items
-                .iter()
-                .map(|t| pact_type_to_type_desc_scoped(t, types, params))
-                .collect(),
-        ),
-        crate::pact_parser::Type::Map { key, value } => TypeDesc::Map {
-            // First-class in metadata — its own tag/hash (matching the host).
-            key: Box::new(pact_type_to_type_desc_scoped(key, types, params)),
-            value: Box::new(pact_type_to_type_desc_scoped(value, types, params)),
-        },
-        crate::pact_parser::Type::Set(elem) => TypeDesc::Set(Box::new(
-            // First-class in metadata — its own tag/hash (matching the host).
-            pact_type_to_type_desc_scoped(elem, types, params),
-        )),
-        crate::pact_parser::Type::Named(name) => {
-            // An in-scope generic parameter survives as a named ref.
-            if params.iter().any(|p| p == name) {
-                return TypeDesc::Ref(name.clone());
-            }
-            if name == "value" {
-                return TypeDesc::Value;
-            }
-            for td in types {
-                if td.name() == name {
-                    return typedef_to_type_desc(td, types);
-                }
-            }
-            TypeDesc::Value
+        Type::List(t) | Type::Option(t) | Type::Set(t) => check_type(t, types, params),
+        Type::Result { ok, err } => [ok, err]
+            .into_iter()
+            .flatten()
+            .try_for_each(|t| check_type(t, types, params)),
+        Type::Tuple(items) => items.iter().try_for_each(|t| check_type(t, types, params)),
+        Type::Map { key, value } => {
+            check_type(key, types, params)?;
+            check_type(value, types, params)
         }
-        crate::pact_parser::Type::App { name, args } => {
-            // A generic instantiation describes (and hashes) as its instantiated
-            // structure — erasure means `pair<u32, string>` is metadata-identical
-            // to a plain record of the same shape, which keeps host and guest
-            // hashes in agreement.
-            for td in types {
-                if td.name() == name && td.type_params().len() == args.len() {
-                    return typedef_to_type_desc(&td.instantiate(args), types);
-                }
-            }
-            TypeDesc::Value
+        Type::Named(name) if name == "value" || params.contains(name) => Ok(()),
+        Type::Named(name) => resolve_typedef(name, 0, types, params).map(|_| ()),
+        Type::App { name, args } => {
+            resolve_typedef(name, args.len(), types, params)?;
+            args.iter().try_for_each(|t| check_type(t, types, params))
         }
-        crate::pact_parser::Type::SelfRef => TypeDesc::Value,
+        Type::Bool
+        | Type::U8
+        | Type::U16
+        | Type::U32
+        | Type::U64
+        | Type::S8
+        | Type::S16
+        | Type::S32
+        | Type::S64
+        | Type::F32
+        | Type::F64
+        | Type::Char
+        | Type::String
+        | Type::SelfRef => Ok(()),
     }
 }
 
+/// Convert a type in a function signature to a TypeDesc. A type name that isn't
+/// declared, or a generic with the wrong number of arguments, is an error.
+///
+/// A `Named` whose name is one of `params` (the enclosing interface's generic
+/// parameters) becomes a `TypeDesc::Ref` preserving the name, so the host
+/// decodes it as `Type::Ref(name)` and compose-time unification can bind it.
+pub fn signature_type_to_type_desc(
+    ty: &Type,
+    types: &[TypeDef],
+    params: &[std::string::String],
+) -> Result<TypeDesc, std::string::String> {
+    // Before expanding: this also sees arguments that expansion would drop.
+    check_type(ty, types, params).map_err(|e| {
+        if e.starts_with("unknown type") {
+            format!("{e} (a type must be declared before the function that uses it)")
+        } else {
+            e
+        }
+    })?;
+    pact_type_to_type_desc(ty, types, params)
+}
+
+fn pact_type_to_type_desc(
+    ty: &Type,
+    types: &[TypeDef],
+    params: &[std::string::String],
+) -> Result<TypeDesc, std::string::String> {
+    Ok(match ty {
+        Type::Bool => TypeDesc::Bool,
+        Type::U8 => TypeDesc::U8,
+        Type::U16 => TypeDesc::U16,
+        Type::U32 => TypeDesc::U32,
+        Type::U64 => TypeDesc::U64,
+        Type::S8 => TypeDesc::S8,
+        Type::S16 => TypeDesc::S16,
+        Type::S32 => TypeDesc::S32,
+        Type::S64 => TypeDesc::S64,
+        Type::F32 => TypeDesc::F32,
+        Type::F64 => TypeDesc::F64,
+        Type::Char => TypeDesc::Char,
+        Type::String => TypeDesc::String,
+        Type::List(inner) => {
+            TypeDesc::List(Box::new(pact_type_to_type_desc(inner, types, params)?))
+        }
+        Type::Option(inner) => {
+            TypeDesc::Option(Box::new(pact_type_to_type_desc(inner, types, params)?))
+        }
+        Type::Result { ok, err } => TypeDesc::Result {
+            // `_` maps to Bool for ok / String for err to match the handler-side
+            // pact parser's convention (see `parse_result` in pack/src/parser/pact.rs).
+            // Semantically odd, but the two sides must agree on the hash.
+            ok: Box::new(match ok {
+                Some(t) => pact_type_to_type_desc(t, types, params)?,
+                None => TypeDesc::Bool,
+            }),
+            err: Box::new(match err {
+                Some(t) => pact_type_to_type_desc(t, types, params)?,
+                None => TypeDesc::String,
+            }),
+        },
+        Type::Tuple(items) => TypeDesc::Tuple(
+            items
+                .iter()
+                .map(|t| pact_type_to_type_desc(t, types, params))
+                .collect::<Result<_, _>>()?,
+        ),
+        Type::Map { key, value } => TypeDesc::Map {
+            // First-class in metadata — its own tag/hash (matching the host).
+            key: Box::new(pact_type_to_type_desc(key, types, params)?),
+            value: Box::new(pact_type_to_type_desc(value, types, params)?),
+        },
+        Type::Set(elem) => TypeDesc::Set(Box::new(
+            // First-class in metadata — its own tag/hash (matching the host).
+            pact_type_to_type_desc(elem, types, params)?,
+        )),
+        // An in-scope generic parameter survives as a named ref.
+        Type::Named(name) if params.contains(name) => TypeDesc::Ref(name.clone()),
+        Type::Named(name) if name == "value" => TypeDesc::Value,
+        Type::Named(name) => {
+            typedef_to_type_desc(resolve_typedef(name, 0, types, params)?, types, params)?
+        }
+        // A generic instantiation describes (and hashes) as its instantiated
+        // structure — erasure means `pair<u32, string>` is metadata-identical
+        // to a plain record of the same shape, which keeps host and guest
+        // hashes in agreement.
+        Type::App { name, args } => {
+            let td = resolve_typedef(name, args.len(), types, params)?;
+            typedef_to_type_desc(&td.instantiate(args), types, params)?
+        }
+        Type::SelfRef => TypeDesc::Value,
+    })
+}
+
 /// Convert a Pact TypeDef to a TypeDesc.
-pub fn typedef_to_type_desc(
-    td: &crate::pact_parser::TypeDef,
-    types: &[crate::pact_parser::TypeDef],
-) -> TypeDesc {
-    match td {
-        crate::pact_parser::TypeDef::Alias { ty, .. } => pact_type_to_type_desc(ty, types),
-        crate::pact_parser::TypeDef::Record { name, fields, .. } => TypeDesc::Record {
+fn typedef_to_type_desc(
+    td: &TypeDef,
+    types: &[TypeDef],
+    params: &[std::string::String],
+) -> Result<TypeDesc, std::string::String> {
+    Ok(match td {
+        TypeDef::Alias { ty, .. } => pact_type_to_type_desc(ty, types, params)?,
+        TypeDef::Record { name, fields, .. } => TypeDesc::Record {
             name: name.clone(),
             fields: fields
                 .iter()
-                .map(|(n, t)| (n.clone(), pact_type_to_type_desc(t, types)))
-                .collect(),
+                .map(|(n, t)| Ok((n.clone(), pact_type_to_type_desc(t, types, params)?)))
+                .collect::<Result<_, std::string::String>>()?,
         },
-        crate::pact_parser::TypeDef::Variant { name, cases, .. } => TypeDesc::Variant {
+        TypeDef::Variant { name, cases, .. } => TypeDesc::Variant {
             name: name.clone(),
             cases: cases
                 .iter()
                 .map(|c| {
-                    (
-                        c.name.clone(),
-                        c.payload.as_ref().map(|t| pact_type_to_type_desc(t, types)),
-                    )
+                    let payload = c
+                        .payload
+                        .as_ref()
+                        .map(|t| pact_type_to_type_desc(t, types, params))
+                        .transpose()?;
+                    Ok((c.name.clone(), payload))
                 })
-                .collect(),
+                .collect::<Result<_, std::string::String>>()?,
         },
-        crate::pact_parser::TypeDef::Enum { name, cases } => TypeDesc::Variant {
+        TypeDef::Enum { name, cases } => TypeDesc::Variant {
             name: name.clone(),
             cases: cases.iter().map(|c| (c.clone(), None)).collect(),
         },
-        crate::pact_parser::TypeDef::Flags { .. } => TypeDesc::Flags,
-    }
+        TypeDef::Flags { .. } => TypeDesc::Flags,
+    })
 }
