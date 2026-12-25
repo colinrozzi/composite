@@ -13,7 +13,7 @@ use packr::{
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "pact")]
+#[command(name = "pact", version)]
 #[command(about = "Tools for working with Pact interface definitions", long_about = None)]
 struct Cli {
     #[command(subcommand)]

@@ -72,7 +72,7 @@
 
         packages.default = pkgs.rustPlatform.buildRustPackage {
           pname = "packr";
-          version = "0.23.0";
+          version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
 
           src = ./.;
 
@@ -148,9 +148,6 @@
           # (e.g. pinned at "0.5.1" while the package was at "0.5.5"), and a
           # regex tied to $CURRENT silently skipped them.
           ${pkgs.gnused}/bin/sed -i -E "s/version = \"[^\"]+\", path = \"crates\//version = \"$NEW\", path = \"crates\//g" Cargo.toml
-
-          # Update flake.nix version
-          ${pkgs.gnused}/bin/sed -i "s/version = \"$CURRENT\"/version = \"$NEW\"/" flake.nix
 
           # Update Cargo.lock
           cargo update --workspace 2>/dev/null || true
