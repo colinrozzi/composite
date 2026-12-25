@@ -10,7 +10,7 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "pack")]
+#[command(name = "packr", version)]
 #[command(about = "Tools for working with Pack packages", long_about = None)]
 struct Cli {
     #[command(subcommand)]
