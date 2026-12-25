@@ -24,7 +24,10 @@
 //!
 //! This module is the walrus post-pass that:
 //!
-//! 1. Pre-renames every non-entry component's exports to `__c_<name>_<export>`.
+//! 1. Pre-renames every non-entry component's exports to `__c_<name>_<export>`,
+//!    and moves every component's linked imports (and a non-entry one's host
+//!    imports) to a module unique to that component, so an import two components
+//!    share is never mistaken for the other's.
 //! 2. Shells out to `wasm-merge` to produce the multi-memory module (entry first).
 //! 3. For each link, builds a shim (alloc in the provider's memory → copy in →
 //!    call the provider's renamed export → copy result out into the consumer's
@@ -98,6 +101,16 @@ pub struct GraphLink {
     pub export_name: String,
 }
 
+impl GraphLink {
+    /// The module the consumer's own import is moved to before the merge
+    /// ([`scope_imports`]), unique to that consumer: after the merge, the link
+    /// finds the import of the component it names, never another component's
+    /// import of the same function, whatever order the links come in.
+    fn linked_module(&self) -> String {
+        scoped_module("__l", &self.consumer, &self.import_module)
+    }
+}
+
 /// A residual host import declared by a NON-ENTRY component that must be
 /// bridged through the entry's memory (see [`compose`] and [`emit_host_shim`]).
 ///
@@ -116,18 +129,11 @@ struct HostBridge {
 
 impl HostBridge {
     /// The module the component's own import is renamed to before the merge
-    /// ([`rename_component_exports`]), unique to that component: after the merge,
-    /// only the component's calls reach it, never the entry's (or another
-    /// component's) import of the same host function. The component name's
-    /// length comes first, so no two (component, module) pairs give the same
-    /// name (lux: with a plain separator, "a__x"+"y" and "a"+"x__y" would).
+    /// ([`scope_imports`]), unique to that component: after the merge, only the
+    /// component's calls reach it, never the entry's (or another component's)
+    /// import of the same host function.
     fn bridged_module(&self) -> String {
-        format!(
-            "__h_{}_{}_{}",
-            self.component.len(),
-            self.component,
-            self.import_module
-        )
+        scoped_module("__h", &self.component, &self.import_module)
     }
 }
 
@@ -175,6 +181,13 @@ pub fn compose_pair(consumer_wasm: &[u8], provider_wasm: &[u8], link: &Link) -> 
 /// The component-scoped export prefix for a non-entry component's export.
 fn scoped_name(component: &str, export: &str) -> String {
     format!("__c_{component}_{export}")
+}
+
+/// An import module name unique to `(prefix, component, module)`. The component
+/// name's length comes first, so no two (component, module) pairs give the same
+/// name (lux: with a plain separator, "a__x"+"y" and "a"+"x__y" would).
+fn scoped_module(prefix: &str, component: &str, module: &str) -> String {
+    format!("{prefix}_{}_{component}_{module}", component.len())
 }
 
 /// Compose N components + a link graph into one multi-memory composite wasm.
@@ -523,13 +536,11 @@ pub fn compose(components: Vec<Component>, links: &[GraphLink]) -> Result<Vec<u8
                 },
             )?
         } else {
-            let own: Vec<&HostBridge> = host_bridges
-                .iter()
-                .filter(|b| b.component == c.name)
-                .collect();
-            rename_component_exports(&c.wasm, &c.name, &own)
+            rename_component_exports(&c.wasm, &c.name)
                 .with_context(|| format!("renaming exports for component `{}`", c.name))?
         };
+        let bytes = scope_imports(&bytes, &c.name, links, &host_bridges)
+            .with_context(|| format!("scoping imports for component `{}`", c.name))?;
         merge_inputs.push((c.name.clone(), bytes));
     }
 
@@ -766,11 +777,7 @@ impl walrus::ir::VisitorMut for ConstPatcher {
 /// linked export end up as `__c_<name>_<orig>`; the shim looks them up by that
 /// name. Every other export (`__pack_types`, `__heap_base`, …) is renamed too so
 /// it survives the merge harmlessly and is dropped later.
-fn rename_component_exports(
-    component_wasm: &[u8],
-    component: &str,
-    bridges: &[&HostBridge],
-) -> Result<Vec<u8>> {
+fn rename_component_exports(component_wasm: &[u8], component: &str) -> Result<Vec<u8>> {
     let mut module = Module::from_buffer(component_wasm)?;
 
     // Sanity: the three required exports must exist.
@@ -788,20 +795,38 @@ fn rename_component_exports(
         module.exports.get_mut(id).name = scoped_name(component, &name);
     }
 
-    // Each residual host import it is bridged for moves to a module unique to
-    // this component, so the merge never shares it with another's import of the
-    // same host function (see [`HostBridge::bridged_module`]).
-    let imports: Vec<_> = module.imports.iter().map(|i| i.id()).collect();
-    for id in imports {
-        let imp = module.imports.get(id);
-        if let Some(b) = bridges
-            .iter()
-            .find(|b| b.import_module == imp.module && b.import_name == imp.name)
+    Ok(module.emit_wasm())
+}
+
+/// Move each function import of `component` that a link or a host bridge will
+/// wire to a module unique to this component, so that after the merge it can't be
+/// taken for another component's import of the same function (see
+/// [`GraphLink::linked_module`] and [`HostBridge::bridged_module`]). What is left
+/// alone is the entry's own host imports.
+fn scope_imports(
+    component_wasm: &[u8],
+    component: &str,
+    links: &[GraphLink],
+    bridges: &[HostBridge],
+) -> Result<Vec<u8>> {
+    let mut module = Module::from_buffer(component_wasm)?;
+    for imp in module.imports.iter_mut() {
+        if !matches!(imp.kind, ImportKind::Function(_)) {
+            continue;
+        }
+        let link = links.iter().find(|l| {
+            l.consumer == component && l.import_module == imp.module && l.import_name == imp.name
+        });
+        let bridge = bridges.iter().find(|b| {
+            b.component == component && b.import_module == imp.module && b.import_name == imp.name
+        });
+        if let Some(own) = link
+            .map(GraphLink::linked_module)
+            .or_else(|| bridge.map(HostBridge::bridged_module))
         {
-            module.imports.get_mut(id).module = b.bridged_module();
+            imp.module = own;
         }
     }
-
     Ok(module.emit_wasm())
 }
 
@@ -1038,8 +1063,9 @@ fn shim_and_rewire(
             )
         })?;
 
-        // Find the consumer's still-unwired import `(import_module, import_name)`.
-        let import_func = find_func_import(&module, &link.import_module, &link.import_name)
+        // The consumer's own import (moved before the merge, so no other
+        // component's import of the same function is found here).
+        let import_func = find_func_import(&module, &link.linked_module(), &link.import_name)
             .ok_or_else(|| {
                 anyhow!(
                     "no import `{}.{}` found for consumer `{}` (already wired, or the \
