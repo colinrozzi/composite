@@ -101,7 +101,7 @@
           meta = with pkgs.lib; {
             description = "A WebAssembly package runtime with extended WIT support for recursive types";
             homepage = "https://github.com/colinrozzi/pack";
-            license = licenses.mit;
+            license = with licenses; [ mit asl20 ];
           };
         };
 
@@ -138,6 +138,15 @@
           esac
 
           NEW="$MAJOR.$MINOR.$PATCH"
+
+          # Refuse before changing anything: the notes are part of the release.
+          # (tests/changelog.rs checks the same for a version bumped by hand.)
+          if ! ${pkgs.gnugrep}/bin/grep -qF "## v$NEW (" CHANGELOG.md; then
+            echo "CHANGELOG.md has no entry for v$NEW. Rename '## Unreleased' to"
+            echo "'## v$NEW ($(date +%F))', or add that heading and its notes, then try again."
+            exit 1
+          fi
+
           echo "Bumping $CURRENT -> $NEW"
 
           # Update workspace version in root Cargo.toml
