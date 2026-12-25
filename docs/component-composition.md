@@ -101,7 +101,9 @@ A `walrus` pass builds the composite:
    to a second memory rather than *unifying* into one). Keep math's table/globals
    as its own.
 2. **Emit each shim** from its link's pact signature (alloc → copy → call → copy
-   → free); rewrite the consumer's import to call it.
+   → free); rewrite the consumer's import to call it. A link wires the import of
+   the consumer it names, so the order of the links doesn't matter: two
+   components can import the same function and be linked to different providers.
 3. Export the entry component's `memory` / `__pack_alloc` / `__pack_free` / pact
    functions as the composite's surface; residual imports (host) pass through.
 
