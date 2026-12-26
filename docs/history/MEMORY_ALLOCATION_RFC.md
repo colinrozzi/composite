@@ -1,5 +1,7 @@
 # RFC: Memory Allocation Strategy for Host Function Returns
 
+> **History.** Decided and built: the host allocates through the `__pack_alloc` the guest exports. See [the index](README.md).
+
 ## Context
 
 **Composite** is a WebAssembly runtime designed to replace wasmtime's Component Model inside **Theater**. The key motivations are:

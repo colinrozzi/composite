@@ -1,5 +1,7 @@
 # PIC Package Composition — Design Spec
 
+> **History.** The PIC loader this builds on was removed in 0.10.0. See [the index](README.md) for what replaced it.
+
 Status: **DRAFT / spec** (2026-07-12). Proposes porting `CompositionBuilder` onto
 the 0.8.x PIC dynamic-linking loader so that composed packages share **one** linear
 memory, and adds a two-package example. Supersedes the level-1 design in

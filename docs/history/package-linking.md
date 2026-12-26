@@ -1,5 +1,7 @@
 # Package Linking — Design Spec
 
+> **History.** `packr link` and the fusing `pack compose` described here were removed in 0.11.0. See [the index](README.md) for what replaced them.
+
 **Status:** proposed. **Scope:** static (build-time) linking. **Relationship:**
 generalizes `pack compose` — today's composer is the *zero-residual, standalone*
 special case of the linker described here.
