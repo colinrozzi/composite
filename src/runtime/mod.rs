@@ -659,6 +659,8 @@ impl<T: Send> AsyncInstance<T> {
         // Try to allocate input buffer dynamically, fall back to fixed buffer
         let (in_ptr, dynamic_input) = match self.call_pack_alloc_async(input_bytes.len()).await {
             Ok(ptr) => (ptr, true),
+            // The allocator trapped, so the call did: run nothing more.
+            Err(e @ RuntimeError::WasmError(_)) => return Err(e),
             Err(_) => (INPUT_BUFFER_OFFSET, false),
         };
 
@@ -1138,6 +1140,8 @@ impl InstanceWithHost {
         // Try to allocate input buffer dynamically, fall back to fixed buffer
         let (in_ptr, dynamic_input) = match self.call_pack_alloc(input_bytes.len()) {
             Ok(ptr) => (ptr, true),
+            // The allocator trapped, so the call did: run nothing more.
+            Err(e @ RuntimeError::WasmError(_)) => return Err(e),
             Err(_) => (INPUT_BUFFER_OFFSET, false),
         };
 
@@ -1446,6 +1450,8 @@ impl<T> Instance<T> {
         // Try to allocate input buffer dynamically, fall back to fixed buffer
         let (in_ptr, dynamic_input) = match self.call_pack_alloc(input_bytes.len()) {
             Ok(ptr) => (ptr, true),
+            // The allocator trapped, so the call did: run nothing more.
+            Err(e @ RuntimeError::WasmError(_)) => return Err(e),
             Err(_) => (INPUT_BUFFER_OFFSET, false),
         };
 

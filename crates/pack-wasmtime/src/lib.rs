@@ -16,10 +16,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use packr_core::backend::{EngineError, Val, WasmEngine, WasmInstance};
+use packr_core::backend::{EngineError, TrapKind, Val, WasmEngine, WasmInstance};
 use packr_core::host::{dispatch_host_import, HostCallCtx, HostImports};
 use packr_core::CallInterceptor;
-use wasmtime::{Caller, Config, Engine, Instance, Linker, Memory, Module, Store};
+use wasmtime::{Caller, Config, Engine, Instance, Linker, Memory, Module, Store, Trap};
 
 /// The pending/resume async-ABI driver (model B) — see `docs/async-abi.md`.
 pub mod model_b;
@@ -29,6 +29,22 @@ pub use model_b::call_resume;
 /// computes `current_epoch + delta`, which would overflow once the host's epoch
 /// ticker has advanced. Mirrors `packr`'s `NO_EPOCH_DEADLINE`.
 pub(crate) const NO_EPOCH_DEADLINE: u64 = u64::MAX / 2;
+
+/// The error for a guest call that `wasmtime` ended, keeping the kind of trap.
+pub(crate) fn call_error(name: &str, e: &wasmtime::Error) -> EngineError {
+    EngineError::Call {
+        name: name.to_string(),
+        reason: e.to_string(),
+        trap: e.downcast_ref::<Trap>().map(|trap| match trap {
+            Trap::UnreachableCodeReached => TrapKind::Unreachable,
+            Trap::Interrupt => TrapKind::Deadline,
+            Trap::MemoryOutOfBounds => TrapKind::MemoryOutOfBounds,
+            Trap::StackOverflow => TrapKind::StackOverflow,
+            Trap::IntegerDivisionByZero => TrapKind::DivisionByZero,
+            other => TrapKind::Other(other.to_string()),
+        }),
+    }
+}
 
 /// The native wasm engine, backed by `wasmtime` with async + epoch support.
 pub struct WasmtimeEngine {
@@ -163,10 +179,7 @@ impl WasmInstance for WasmtimeInstance {
 
         func.call_async(&mut self.store, &params, &mut results)
             .await
-            .map_err(|e| EngineError::Call {
-                name: name.to_string(),
-                reason: e.to_string(),
-            })?;
+            .map_err(|e| call_error(name, &e))?;
 
         let mut out = Vec::with_capacity(results.len());
         for v in &results {

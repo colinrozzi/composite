@@ -12,6 +12,12 @@
   `PactImport::TypeConstraint` is removed.
 - The `type-params` metadata field has only names. Packages built before this
   still load, and hosts from before this read the new metadata.
+- **`EngineError::Call` has a `trap` field**, an `Option<TrapKind>`: which trap
+  ended the call (`Unreachable`, `Deadline`, `MemoryOutOfBounds`, ...). The
+  message names it too. `packr-wasmtime` fills it in; `packr-web` can't tell, and
+  leaves it `None`. Code that builds the variant, or matches it without `..`, has
+  to change. Wasm has no trap for running out of memory: a Rust guest that does
+  usually panics, which is `Unreachable`.
 
 ### Docs
 
@@ -35,6 +41,11 @@
 
 ### Fixed
 
+- **A trap while allocating a call's input ends the call.** When the guest's
+  `__pack_alloc` trapped, the host wrote the input to a fixed address and called
+  the function anyway, in the trapped instance. The call now fails with the
+  allocator's trap. Only a guest without a working allocator gets the fixed
+  buffer.
 - **`compose`: a link wires the import of the consumer it names.** When two
   components imported the same function, a link could be attached to the other
   one's import, giving wrong answers or a trap. An unlinked import of a function

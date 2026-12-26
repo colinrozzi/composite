@@ -145,6 +145,7 @@ impl WasmInstance for WebInstance {
             .map_err(|e| EngineError::Call {
                 name: name.to_string(),
                 reason: format!("{e:?}"),
+                trap: None,
             })?;
 
         // A single numeric return, or undefined (no return → empty).
