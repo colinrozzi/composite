@@ -2,8 +2,8 @@
 //!
 //! An HTML comment before a code block says what the block is:
 //! `<!-- file: path -->` a file to write, `<!-- run -->` commands to run,
-//! `<!-- output -->` what the commands before it print, and `<!-- host -->` the
-//! code in `host.rs`.
+//! `<!-- output -->` what the commands before it print, `<!-- host -->` the code in
+//! `host.rs`, and `<!-- pact -->` an interface that `pact check` accepts.
 
 mod host;
 
@@ -63,7 +63,7 @@ fn write(path: &Path, contents: &str) {
     std::fs::write(path, contents).expect("write the file");
 }
 
-/// Run shell commands in `dir`, with this build's `packr` first on the PATH.
+/// Run shell commands in `dir`, with this build's `packr` and `pact` first on the PATH.
 fn run(dir: &Path, commands: &str) -> String {
     let bin = Path::new(env!("CARGO_BIN_EXE_packr")).parent().unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
@@ -101,6 +101,9 @@ fn getting_started_works() {
             printed = run(&dir.0, contents);
         } else if marker == "output" {
             assert_eq!(printed.trim_end(), contents);
+        } else if marker == "pact" {
+            write(&dir.0.join("syntax.pact"), contents);
+            run(&dir.0, "pact check syntax.pact");
         } else if marker == "host" {
             assert_eq!(contents, include_str!("host.rs").trim_end());
         } else {

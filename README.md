@@ -29,6 +29,7 @@ graph-encoded ABI that naturally handles arbitrary-depth structures.
 Pact is a superset of the Component Model's WIT: standard WIT definitions are
 valid Pact, and Pact adds recursion (and `map<K, V>`) on top.
 
+<!-- pact -->
 ```pact
 // Standard WIT syntax - valid Pact, unchanged
 record point {
@@ -53,7 +54,7 @@ variant sexpr {
 // Mutually recursive types
 variant expr {
     literal(lit),
-    binary(string, expr, expr),
+    binary(tuple<string, expr, expr>),
 }
 
 variant lit {
