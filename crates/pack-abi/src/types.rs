@@ -36,7 +36,7 @@ pub struct Arena {
     pub functions: Vec<Function>,
     /// Child arenas (for hierarchical namespaces)
     pub children: Vec<Arena>,
-    /// Interface-level generic type parameters (e.g. `type t: serializable`).
+    /// Interface-level generic type parameters (e.g. `type t`).
     /// Empty for non-generic interfaces. Carried through into embedded
     /// metadata so composition can identify which signature type-references are
     /// generic parameters (see [`TypeParam`]).
@@ -44,27 +44,18 @@ pub struct Arena {
     pub type_params: Vec<TypeParam>,
 }
 
-/// An interface-level generic type parameter, e.g. `type t: serializable`.
-///
-/// The `constraint` is the name of an interface the bound type must satisfy
-/// (currently carried but not yet enforced).
+/// An interface-level generic type parameter, e.g. `type t`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct TypeParam {
     /// Parameter name (e.g. "t").
     pub name: String,
-    /// Optional constraint — an interface name the concrete type must satisfy.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub constraint: Option<String>,
 }
 
 impl TypeParam {
     /// Create a type parameter.
-    pub fn new(name: impl Into<String>, constraint: Option<String>) -> Self {
-        Self {
-            name: name.into(),
-            constraint,
-        }
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
     }
 }
 

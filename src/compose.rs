@@ -1943,7 +1943,7 @@ mod generic_link_tests {
             "imports",
             "sm",
             sm_funcs(Type::named("s")),
-            vec![TypeParam::new("s", Some("serializable".into()))],
+            vec![TypeParam::new("s")],
         );
         let provider = meta("exports", "sm", sm_funcs(Type::named("chat-state")), vec![]);
 
@@ -1961,7 +1961,7 @@ mod generic_link_tests {
             "exports",
             "sm",
             sm_funcs(Type::named("s")),
-            vec![TypeParam::new("s", None)],
+            vec![TypeParam::new("s")],
         );
         let consumer = meta(
             "imports",
@@ -2002,7 +2002,7 @@ mod generic_link_tests {
             vec![Param::new("a", Type::U32), Param::new("b", Type::String)],
             vec![],
         )];
-        let consumer = meta("imports", "sm", g, vec![TypeParam::new("s", None)]);
+        let consumer = meta("imports", "sm", g, vec![TypeParam::new("s")]);
         let provider = meta("exports", "sm", c, vec![]);
         assert!(matches!(
             reconcile_generic_link(&consumer, &provider, "sm"),
@@ -2015,7 +2015,7 @@ mod generic_link_tests {
         // `s` is declared but never appears in a signature => cannot be inferred.
         let g = vec![Function::with_signature("ping", vec![], vec![Type::Bool])];
         let c = vec![Function::with_signature("ping", vec![], vec![Type::Bool])];
-        let consumer = meta("imports", "sm", g, vec![TypeParam::new("s", None)]);
+        let consumer = meta("imports", "sm", g, vec![TypeParam::new("s")]);
         let provider = meta("exports", "sm", c, vec![]);
         assert!(matches!(
             reconcile_generic_link(&consumer, &provider, "sm"),

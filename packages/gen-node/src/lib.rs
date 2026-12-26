@@ -1,6 +1,5 @@
 //! A GENERIC node fixture: it imports the `sm` interface parameterised over an
-//! interface-level generic `s` (`type s: serializable`), and forwards a call
-//! into it. Composed against `gen-sm` (which exports the SAME interface with `s`
+//! interface-level generic `s` (`type s`), and forwards a call into it. Composed against `gen-sm` (which exports the SAME interface with `s`
 //! pinned to `s64`), the hashes differ — so compose must UNIFY `s := s64` and
 //! reconcile the link, rather than reject it.
 //!
@@ -18,7 +17,7 @@ packr_guest::setup_guest!();
 // The `sm` interface is declared GENERIC over `s` (interface-level parameter),
 // which pack_types! embeds into __pack_types as this package's type_params.
 packr_guest::pack_types! {
-    type s: serializable
+    type s
     imports {
         sm {
             apply: func(x: s) -> s,

@@ -3,7 +3,7 @@
 Pact supports **user-defined generic types** — parameterized records, variants,
 and aliases — and **generic interfaces** that composition can bind to concrete
 implementations. This is the reference for what actually ships (as of v0.13.0);
-`TYPE-SYSTEM.md` describes the broader (partly still-aspirational) design.
+[`TYPE-SYSTEM.md`](TYPE-SYSTEM.md) describes the rest of the type system.
 
 ## The key property: type-parameter erasure
 
@@ -48,7 +48,7 @@ handle-request: func(t: tree<u32>) -> pair<string, list<u8>>
 The resolver checks arity (a `pair<u32>` — one argument for two parameters — is
 rejected) and substitutes the arguments through the definition, including
 recursive uses. Only **first-order, fully-applied** generics are supported;
-higher-kinded parameters (`<f: * -> *>`) and const generics are not.
+higher-kinded parameters and const generics are not.
 
 ### On the guest (Rust) side
 
@@ -79,7 +79,7 @@ library: you write your own `OrSet<T>`, `Either<T, E>`, etc. and derive
 An interface can be parameterized over a type, declared at interface scope:
 
 ```pact
-type s: serializable
+type s
 exports {
     initial-state: func() -> s
     apply: func(event: sm-event, state: s) -> s
@@ -87,8 +87,8 @@ exports {
 }
 ```
 
-The constraint (`serializable`) is currently *carried but not enforced* — every
-Graph-ABI type satisfies it, so it is effectively a marker for now.
+A parameter can't be constrained: `type s: serializable` is an error. Up to
+v0.25 it was accepted, but nothing checked it. Any Pact type can fill `s`.
 
 ### Composing a generic interface with a concrete one
 
@@ -118,7 +118,7 @@ Declare an interface parameter at the top level of a `pack_types!` block:
 
 ```rust
 packr_guest::pack_types! {
-    type s: serializable
+    type s
     imports {
         sm {
             apply: func(event: sm-event, state: s) -> s,
@@ -172,7 +172,8 @@ struct Cons {
 
 ## What is not (yet) implemented
 
-- Higher-kinded parameters (`<f: * -> *>`) and const generics.
-- Constraint *enforcement* — constraints are parsed and carried, not checked.
 - `pact!`-macro codegen of a generic component *trait* (hand-written components
   work today; macro-generated ones do not).
+
+Higher-kinded parameters, const generics and constraints aren't planned: see
+[`TYPE-SYSTEM-IDEAS.md`](TYPE-SYSTEM-IDEAS.md).

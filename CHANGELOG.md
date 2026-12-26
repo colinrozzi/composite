@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Changed (BREAKING)
+
+- **A type parameter can't be constrained.** `type s: serializable` in an
+  interface or in `pack_types!` is now an error; write `type s`, which
+  `pack_types!` now accepts. The constraint was parsed and carried in metadata,
+  but never checked. `t: constraint` in an `imports` block is gone too.
+- `TypeParam` has no `constraint` field, `TypeParam::new` takes only a name, and
+  `PactImport::TypeConstraint` is removed.
+- The `type-params` metadata field has only names. Packages built before this
+  still load, and hosts from before this read the new metadata.
+
+### Docs
+
+- `docs/TYPE-SYSTEM.md` now describes only what exists. The larger design it
+  used to describe is in `docs/TYPE-SYSTEM-IDEAS.md`.
+
 ## v0.25.0 (2026-11-17)
 
 ### Added
