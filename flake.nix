@@ -174,6 +174,9 @@
           # regex tied to $CURRENT silently skipped them.
           ${pkgs.gnused}/bin/sed -i -E "s/version = \"[^\"]+\", path = \"crates\//version = \"$NEW\", path = \"crates\//g" Cargo.toml
 
+          # The version the README tells new packages to depend on
+          ${pkgs.gnused}/bin/sed -i -E "s/^packr-guest = \"[0-9.]+\"/packr-guest = \"$MAJOR.$MINOR\"/" README.md
+
           # Update Cargo.lock
           cargo update --workspace 2>/dev/null || true
 
