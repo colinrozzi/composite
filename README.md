@@ -21,7 +21,7 @@ graph-encoded ABI that naturally handles arbitrary-depth structures.
 
 1. **Pact dialect** - Recursion is allowed by default
 2. **Simple authoring** - No `rec` keywords or blocks
-3. **Compatible execution** - Uses standard WASM runtimes (wasmi, wasmtime)
+3. **Compatible execution** - Runs on standard WASM engines (wasmtime, or a browser)
 4. **Single ABI** - Graph-encoded schema-aware serialization for all values
 
 ## Pact Syntax
@@ -86,7 +86,7 @@ variant lit {
 │  ┌─────────────────────────────────────────────────────┐   │
 │  │              WASM Execution (pluggable)              │   │
 │  │                                                      │   │
-│  │   wasmi (interpreter) / wasmtime (JIT) / other      │   │
+│  │   wasmtime / the browser's WebAssembly              │   │
 │  └─────────────────────────────────────────────────────┘   │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -99,8 +99,8 @@ All values use a schema-aware graph encoding. The runtime:
 3. Passes (pointer, length) to the WASM function
 4. Decodes the buffer using the expected schema
 
-This format supports shared subtrees and cycles and enables future zero/low-copy
-views over the arena.
+The same encoding covers nested and recursive values. Decoding refuses input that
+nests more than 256 levels deep or claims more data than it holds.
 
 ## Interface Hashing
 
@@ -127,83 +127,42 @@ See [docs/INTERFACE-HASHING.md](docs/INTERFACE-HASHING.md) for details.
 
 | Crate | Description |
 |---|---|
-| `packr` | Host-side runtime (CLI + library) |
+| `packr` | Host runtime, composition, and the `packr` and `pact` CLIs |
+| `packr-core` | Engine-neutral host runtime, for embedding Pack on another engine |
+| `packr-wasmtime` | The wasmtime backend for `packr-core` |
+| `packr-web` | The browser backend for `packr-core` (not published) |
 | `packr-abi` | Shared ABI types (`Value`, `GraphValue` derive) — `no_std` compatible |
 | `packr-derive` | Derive macros for automatic Value conversion |
 | `packr-guest` | Guest-side helpers for writing WASM packages |
 | `packr-guest-macros` | Proc macros (`#[export]`, `#[import]`, `pack_types!`) |
 
-## Writing Packages
+## Getting started
 
-Packages are written in Rust with `no_std` and compile to WASM.
+You will write two packages, build them, look at their interfaces, and compose
+them into one wasm. CI follows these steps (`tests/readme`), so they work as
+written.
 
-```rust
-#![no_std]
-extern crate alloc;
-use alloc::string::String;
-use packr_guest::{export, Value};
+You need Rust with the `wasm32-unknown-unknown` target, the `packr` CLI, and
+`wasm-merge` from [binaryen](https://github.com/WebAssembly/binaryen), which
+`packr compose` runs:
 
-packr_guest::setup_guest!();
-
-packr_guest::pack_types! {
-    exports {
-        echo: func(input: value) -> value,
-    }
-}
-
-#[export]
-fn echo(input: Value) -> Value {
-    input
-}
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install packr    # wasm-merge must be on your PATH
 ```
 
-### Typed Actors with Derive
+With nix, `nix profile install github:colinrozzi/pack` installs `packr` with
+`wasm-merge` included.
 
-```rust
-#![no_std]
-extern crate alloc;
-use alloc::string::String;
-use packr_guest::{export, import, pack_types, GraphValue};
+### Write two packages
 
-packr_guest::setup_guest!();
+A package is a `no_std` Rust crate built as a `cdylib`. `pack_types!` declares its
+interface, which is embedded in the wasm. `math` exports a function:
 
-#[derive(Clone, GraphValue)]
-#[graph(crate = "packr_guest::composite_abi")]
-pub struct MyState {
-    pub name: String,
-    pub count: u32,
-}
-
-pack_types! {
-    // Types named in a signature must be declared here too.
-    record my-state {
-        name: string,
-        count: u32,
-    }
-
-    exports {
-        init: func(state: value) -> result<my-state, string>,
-        greet: func(state: my-state, name: string) -> result<tuple<my-state, string>, string>,
-    }
-}
-
-#[export]
-fn init(_state: MyState) -> Result<(MyState, ()), String> {
-    Ok((MyState { name: String::from("world"), count: 0 }, ()))
-}
-
-#[export]
-fn greet(state: MyState, name: String) -> Result<(MyState, String), String> {
-    let msg = alloc::format!("Hello, {}!", name);
-    Ok((MyState { count: state.count + 1, ..state }, msg))
-}
-```
-
-### Package Cargo.toml
-
+<!-- file: math/Cargo.toml -->
 ```toml
 [package]
-name = "my-package"
+name = "math"
 version = "0.1.0"
 edition = "2021"
 
@@ -211,75 +170,280 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-packr-guest = { git = "https://github.com/colinrozzi/pack.git", tag = "v0.3.0" }
+packr-guest = "0.25"
 
 [profile.release]
 opt-level = "s"
 lto = true
 ```
 
-### Building an actor: `packr build`
+<!-- file: math/src/lib.rs -->
+```rust
+#![no_std]
+extern crate alloc;
 
-A theater-loadable actor is a **self-contained composite** — it owns its memory,
-exports its allocator, and imports only host functions. `packr build` produces one
-from a normal `packr-guest` crate in a single step:
+use packr_guest::export;
 
-```sh
-packr build                 # in an actor crate; or: packr build path/to/crate
-# → path/to/crate/target/wasm32-unknown-unknown/release/<name>.composite.wasm
+// The allocator and panic handler. Call it once, at the crate root.
+packr_guest::setup_guest!();
+
+packr_guest::pack_types! {
+    exports {
+        math {
+            double: func(n: s64) -> s64,
+        }
+    }
+}
+
+#[export]
+fn double(n: i64) -> i64 {
+    n * 2
+}
 ```
 
-It runs `cargo build` for `wasm32-unknown-unknown` with the fixed-base link recipe
-injected (no `.cargo/config` to hand-author) and links the result against packr's
-bundled allocator into one `.wasm`. Point your theater manifest at the
-`.composite.wasm`. Requires the `wasm32-unknown-unknown` target and `wasm-merge`
-(binaryen) on `PATH`.
+`app` imports it:
 
-The recipe (base addresses, stack layout, `--no-merge-data-segments`, the compose
-step) is an implementation detail of the toolchain, versioned with packr — not a
-copy-pasted config that drifts out of sync with the linker across releases.
+<!-- file: app/Cargo.toml -->
+```toml
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
 
-## Project Structure
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+packr-guest = "0.25"
+
+[profile.release]
+opt-level = "s"
+lto = true
+```
+
+<!-- file: app/src/lib.rs -->
+```rust
+#![no_std]
+extern crate alloc;
+
+use packr_guest::{export, import_from};
+
+packr_guest::setup_guest!();
+
+packr_guest::pack_types! {
+    imports {
+        math {
+            double: func(n: s64) -> s64,
+        }
+    }
+    exports {
+        run: func(n: s64) -> s64,
+    }
+}
+
+#[import_from("math")]
+fn double(n: i64) -> i64;
+
+#[export]
+fn run(n: i64) -> i64 {
+    double(n) + 1
+}
+```
+
+### Build and inspect them
+
+Each package is a plain `cargo build`:
+
+<!-- run -->
+```sh
+(cd math && cargo build --release --target wasm32-unknown-unknown)
+(cd app && cargo build --release --target wasm32-unknown-unknown)
+```
+
+`packr inspect` prints the interface a wasm carries. Add `--hashes` for the
+interface hashes, or `--json` for JSON.
+
+<!-- run -->
+```sh
+packr inspect app/target/wasm32-unknown-unknown/release/app.wasm
+```
+
+<!-- output -->
+```text
+imports:
+  math.double: (n: s64) -> s64
+exports:
+  .run: (n: s64) -> s64
+```
+
+### Compose them
+
+A manifest names the components and links each import to the export that satisfies
+it. Wasm paths are relative to the manifest. One component is the entry, whose
+exports become the composite's.
+
+<!-- file: compose.toml -->
+```toml
+[[component]]
+name = "app"
+wasm = "app/target/wasm32-unknown-unknown/release/app.wasm"
+entry = true
+
+[[component]]
+name = "math"
+wasm = "math/target/wasm32-unknown-unknown/release/math.wasm"
+
+[[link]]
+consumer = "app"
+import = "math.double"
+provider = "math"
+export = "double"
+```
+
+<!-- run -->
+```sh
+packr compose compose.toml -o composite.wasm
+```
+
+`composite.wasm` is one module. Each component keeps its own memory inside it. A
+link is refused if the two sides' interface hashes differ, and an import that no
+link names stays an import, for the host to provide. For a
+[Theater](https://github.com/colinrozzi/theater) actor,
+`packr verify --host-only composite.wasm` checks that only Theater's host functions
+are left.
+
+### Run it from a host
+
+With the `packr` crate as a library:
+
+<!-- host -->
+```rust
+use packr::{abi::Value, Runtime};
+
+pub fn call_run(wasm: &[u8]) -> Result<Value, Box<dyn std::error::Error>> {
+    let runtime = Runtime::new();
+    let module = runtime.load_module(wasm)?;
+    let mut instance = module.instantiate()?;
+    // run(20) = double(20) + 1 = 41
+    Ok(instance.call_with_value("run", &Value::S64(20))?)
+}
+```
+
+`AsyncRuntime` does the same with async host functions.
+
+## Your own types
+
+Declare a type in `pack_types!`, before the functions that use it, and derive
+`GraphValue` on the matching Rust type. A type refers to itself as `self`:
+
+<!-- file: tree/src/lib.rs -->
+```rust
+#![no_std]
+extern crate alloc;
+
+use alloc::{string::String, vec::Vec};
+use packr_guest::{export, GraphValue};
+
+packr_guest::setup_guest!();
+
+packr_guest::pack_types! {
+    record leaf {
+        name: string,
+        size: u64,
+    }
+
+    variant tree {
+        file(leaf),
+        dir(list<self>),
+    }
+
+    exports {
+        total: func(t: tree) -> u64,
+    }
+}
+
+#[derive(GraphValue)]
+#[graph(crate = "packr_guest::composite_abi")]
+pub struct Leaf {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(GraphValue)]
+#[graph(crate = "packr_guest::composite_abi")]
+pub enum Tree {
+    File(Leaf),
+    Dir(Vec<Tree>),
+}
+
+#[export]
+fn total(t: Tree) -> u64 {
+    size(&t)
+}
+
+fn size(t: &Tree) -> u64 {
+    match t {
+        Tree::File(leaf) => leaf.size,
+        Tree::Dir(entries) => entries.iter().map(size).sum(),
+    }
+}
+```
+
+In `pack_types!`, a type that refers to itself by name, or two types that refer to
+each other, currently crash the compiler. Use `self` for the first; the second has no
+workaround yet.
+
+More examples, all built in CI: [`packages/hello`](packages/hello) (a host import),
+[`packages/message-server-actor`](packages/message-server-actor) (a stateful Theater
+actor), [`packages/pact-from-file`](packages/pact-from-file) (an interface kept in
+its own `.pact` file), and [docs/generics.md](docs/generics.md) for generic types and
+interfaces.
+
+## Project structure
 
 ```
 pack/
-├── src/                    # Host-side runtime
-│   ├── main.rs             # packr CLI
-│   ├── bin/pact.rs         # pact CLI (type checker)
-│   ├── abi/                # Graph-encoded ABI (CGRF format)
-│   └── runtime/            # WASM execution and host binding
-├── crates/
-│   ├── pack-abi/           # packr-abi: shared ABI types (no_std)
-│   ├── pack-derive/        # packr-derive: GraphValue derive macro
-│   ├── pack-guest/         # packr-guest: guest helpers
-│   └── pack-guest-macros/  # packr-guest-macros: proc macros
-├── packages/               # Example WASM packages
-│   ├── echo/               # Echo/transform values
-│   ├── logger/             # Uses host imports
-│   ├── sexpr/              # S-expression evaluator
-│   ├── typed-actor/        # Typed state example
-│   └── ...
-└── tests/                  # Integration tests
+├── src/                    # packr: host runtime, compose, and the CLIs
+│   ├── main.rs             # packr (inspect, compose, verify)
+│   ├── bin/pact.rs         # pact (works on .pact files)
+│   ├── compose.rs          # composition
+│   ├── abi/                # graph-encoded ABI (CGRF format)
+│   └── runtime/            # running packages and binding host functions
+├── crates/                 # the crates in the table above
+├── packages/               # wasm packages, mostly test fixtures
+├── tests/                  # integration tests
+├── tools/                  # one-off tools
+└── docs/                   # design docs; docs/history holds retired ones
 ```
+
+To work on Pack, run `nix develop`, then `cargo test --workspace`.
 
 ## Status
 
-**Working prototype.** Core functionality is implemented and tested:
+Pack is a working prototype. The API and the wire format still change between minor
+versions: see [CHANGELOG.md](CHANGELOG.md).
 
-- [x] Pact Parser — recursive and mutually recursive type definitions
-- [x] Graph ABI — CGRF format encoding/decoding with schema validation
-- [x] WASM Execution — load and run modules via wasmtime
-- [x] Guest Macros — `#[export]`, `#[import]`, `pack_types!`, `#[derive(GraphValue)]`
-- [x] Host Imports — packages can call back to host
-- [x] Interface Enforcement — validate WASM modules implement Pact interfaces
-- [x] Interface Hashing — Merkle-tree hashes for O(1) compatibility checking
-- [x] Runtime Composition — package A imports & calls package B (separate memories, wired at load)
-- [x] PIC Dynamic Linking — a package + the in-wasm allocator share one memory (the shared-memory substrate)
-- [ ] PIC Composition — N packages share one memory (specced: [`docs/history/pic-composition.md`](docs/history/pic-composition.md))
-- [ ] Static Composition — merge composed packages into a single passable `.wasm`
+Done:
 
-## Related Projects
+- Pact parser, with recursive, mutually recursive and generic types
+- Graph ABI, with first-class `map` and `set`, and limits when decoding untrusted input
+- Guest macros: `pack_types!`, `#[export]`, `#[import]`, `#[import_from]`, `#[derive(GraphValue)]`
+- Embedded interface metadata, and Merkle hashes for compatibility checks
+- Composition into one wasm, with isolated memories and hash-checked links ([design](docs/component-composition.md))
+- Sync and async host functions, with an interceptor for record and replay
+- Backends for wasmtime and the browser ([design](docs/engine-axis.md))
 
-- [Theater](https://github.com/colinrozzi/theater) — Actor runtime built on Pack
-- [Wisp](https://github.com/colinrozzi/wisp) — Lisp that compiles to Pack WASM modules
+Not done:
+
+- Generating guest code for languages other than Rust (Granite implements the ABI itself)
+- Checking the constraints on generic parameters
+
+## Related projects
+
+- [Theater](https://github.com/colinrozzi/theater) — an actor runtime built on Pack
+- [Wisp and Granite](https://github.com/colinrozzi/wisp) — languages that compile to Pack packages
 - [WebAssembly Component Model](https://github.com/WebAssembly/component-model)
+
+## Licence
+
+MIT or Apache-2.0, at your option.
