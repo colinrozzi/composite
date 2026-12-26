@@ -2,6 +2,8 @@
 
 A WebAssembly package runtime with extended WIT support for recursive data types.
 
+**[PRINCIPLES.md](PRINCIPLES.md)** holds the decisions that shape this project, with the reason for each. Read it before changing how things work.
+
 ## Motivation
 
 The WebAssembly Component Model's WIT interface definition language doesn't support recursive types. This is a reasonable constraint for shared-memory scenarios where fixed-layout ABIs are desirable, but it's limiting for use cases involving tree-structured data:
