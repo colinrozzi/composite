@@ -4,20 +4,15 @@ use packr::abi::{encode, Value, ValueType};
 use packr::metadata::{decode_metadata, MetadataError, TypeDesc};
 use packr::runtime::Runtime;
 
-fn load_wasm(name: &str) -> Vec<u8> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let path = std::path::Path::new(manifest_dir).join(format!(
-        "packages/{}/target/wasm32-unknown-unknown/release/{}_package.wasm",
-        name,
-        name.replace('-', "_")
-    ));
-    std::fs::read(&path).unwrap_or_else(|e| panic!("Failed to read {}: {}", path.display(), e))
-}
+mod common;
+use common::build_package;
 
 #[test]
 fn test_echo_metadata() {
     let runtime = Runtime::new();
-    let module = runtime.load_module(&load_wasm("echo")).expect("load echo");
+    let module = runtime
+        .load_module(&build_package("echo"))
+        .expect("load echo");
     let mut instance = module.instantiate().expect("instantiate echo");
 
     let metadata = instance.types().expect("should have metadata");
@@ -55,7 +50,7 @@ fn test_echo_metadata() {
 fn test_doubler_metadata() {
     let runtime = Runtime::new();
     let module = runtime
-        .load_module(&load_wasm("doubler"))
+        .load_module(&build_package("doubler"))
         .expect("load doubler");
     let mut instance = module.instantiate().expect("instantiate doubler");
 
