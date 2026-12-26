@@ -1,0 +1,54 @@
+# Principles
+
+The decisions that shape pack, with the reason for each, so they don't have to be found
+again. Judge a change, and a ticket, by these. When a change makes a new decision of this
+kind, add it here in the same PR.
+
+Each one says what was decided, why, what it means in practice, and where it was decided.
+
+## What pack is for
+
+pack is a system like the WebAssembly Component Model, with nice things the component
+model lacks, such as recursive data types.
+
+*Colin, 2026-12-25.*
+
+## A small type system
+
+Pact's types describe the data that crosses the boundary between wasm guests: data types,
+first-order generics, and interfaces made of function signatures. Traits, higher-kinded
+types, coherence and written transforms aren't being built.
+
+**Why:** they aren't needed for the goal above, and the old design that had them described
+much more than the code did.
+
+**So:** a type-system feature has to serve the goal, data crossing a boundary. Larger
+designs go in [docs/TYPE-SYSTEM-IDEAS.md](docs/TYPE-SYSTEM-IDEAS.md), marked as ideas.
+Type parameters can't be constrained: the constraint was never checked, so it was removed,
+not enforced (#152).
+
+*Decided 2026-12-25 (tickets t-099d9f, t-fd71c9).*
+
+## Docs describe what exists
+
+[docs/TYPE-SYSTEM.md](docs/TYPE-SYSTEM.md) describes only what is implemented, and a test
+parses every `pact` block in it. Retired designs are labelled as such (#151).
+
+**Why:** the old type-system doc described a design that didn't exist, as if it did, and
+the README described commands that had been removed.
+
+**So:** when a change removes or changes a feature, its docs change in the same PR. Ideas
+are welcome, in a document marked as ideas.
+
+*Decided 2026-12-25 (#151, #152, #154).*
+
+## A test that can't run fails
+
+A test whose fixture won't build, or whose tool is missing, fails. It never skips quietly,
+or runs against an old build. The tools the tests need, such as binaryen, are pinned in the
+dev shell.
+
+**Why:** compose tests used to pass on a stale wasm, or print SKIP and pass, so they could
+hide a broken package.
+
+*Decided 2026-12-25 (tickets t-2b38f4, t-38e611; #153).*
