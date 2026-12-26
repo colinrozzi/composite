@@ -7,8 +7,6 @@
 //! poll it returns `Pending` — forcing the guest to PARK, the host to stash the
 //! future, the pump to resolve it, and `__pack_resume` to re-enter the guest.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -16,34 +14,13 @@ use async_trait::async_trait;
 use packr_core::{host_fn, CallInterceptor, HostError, HostImports, Value, WasmEngine};
 use packr_wasmtime::{call_resume, WasmtimeEngine};
 
-fn build_async_adder() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = root.join("packages/async-adder/Cargo.toml");
-    let out =
-        root.join("packages/async-adder/target/wasm32-unknown-unknown/release/async_adder.wasm");
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .status();
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ => None,
-    }
-}
+#[path = "../../../tests/common/mod.rs"]
+mod common;
+use common::build_package;
 
 #[tokio::test]
 async fn async_host_call_through_pending_resume() {
-    let Some(wasm_path) = build_async_adder() else {
-        eprintln!("SKIP: wasm32 toolchain unavailable");
-        return;
-    };
-    let wasm = std::fs::read(&wasm_path).expect("read async-adder wasm");
+    let wasm = build_package("async-adder");
 
     let engine = WasmtimeEngine::new();
     let module = engine.compile(&wasm).await.expect("compile");
@@ -97,11 +74,7 @@ impl CallInterceptor for Recorder {
 /// The interceptor sees the async host call at resume time (record path).
 #[tokio::test]
 async fn interceptor_records_the_host_call() {
-    let Some(wasm_path) = build_async_adder() else {
-        eprintln!("SKIP: wasm32 toolchain unavailable");
-        return;
-    };
-    let wasm = std::fs::read(&wasm_path).expect("read async-adder wasm");
+    let wasm = build_package("async-adder");
     let engine = WasmtimeEngine::new();
     let module = engine.compile(&wasm).await.expect("compile");
 
@@ -154,11 +127,7 @@ impl CallInterceptor for Replay {
 /// recorded value.
 #[tokio::test]
 async fn replay_short_circuits_the_host_fn() {
-    let Some(wasm_path) = build_async_adder() else {
-        eprintln!("SKIP: wasm32 toolchain unavailable");
-        return;
-    };
-    let wasm = std::fs::read(&wasm_path).expect("read async-adder wasm");
+    let wasm = build_package("async-adder");
     let engine = WasmtimeEngine::new();
     let module = engine.compile(&wasm).await.expect("compile");
 

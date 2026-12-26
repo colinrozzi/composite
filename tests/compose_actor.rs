@@ -14,40 +14,11 @@
 use packr::abi::Value;
 use packr::compose::{compose, Component, GraphLink};
 use packr::AsyncRuntime;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-fn build_component(pkg: &str) -> Option<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let crate_name = pkg.replace('-', "_");
-    let out = Path::new(manifest_dir).join(format!(
-        "packages/{pkg}/target/wasm32-unknown-unknown/release/{crate_name}.wasm"
-    ));
-    let manifest = Path::new(manifest_dir).join(format!("packages/{pkg}/Cargo.toml"));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ if out.exists() => Some(out),
-        _ => None,
-    }
-}
+mod common;
+use common::build_package;
 
 fn memory_count(wasm: &[u8]) -> usize {
     walrus::Module::from_buffer(wasm)
@@ -59,20 +30,8 @@ fn memory_count(wasm: &[u8]) -> usize {
 
 #[tokio::test]
 async fn compose_theater_actor_init_drives_cross_component_call() {
-    let app = match build_component("comp-actor") {
-        Some(p) => std::fs::read(p).expect("read comp-actor wasm"),
-        None => {
-            eprintln!("SKIP: could not build comp-actor (wasm target / cargo unavailable).");
-            return;
-        }
-    };
-    let math = match build_component("math-real") {
-        Some(p) => std::fs::read(p).expect("read math-real wasm"),
-        None => {
-            eprintln!("SKIP: could not build math-real (wasm target / cargo unavailable).");
-            return;
-        }
-    };
+    let app = build_package("comp-actor");
+    let math = build_package("math-real");
 
     let components = vec![
         Component {
@@ -94,17 +53,7 @@ async fn compose_theater_actor_init_drives_cross_component_call() {
         export_name: "double".to_string(),
     }];
 
-    let composite = match compose(components, &links) {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!("compose failed: {e:?}");
-        }
-    };
+    let composite = compose(components, &links).expect("compose");
 
     // Isolation proof: two components, two memories.
     assert_eq!(memory_count(&composite), 2, "composite keeps two memories");

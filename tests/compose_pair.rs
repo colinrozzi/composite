@@ -9,51 +9,9 @@
 use packr::abi::Value;
 use packr::compose::{compose_pair, Link};
 use packr::runtime::Runtime;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
-/// Build one package as a plain self-contained actor wasm (exports its memory,
-/// no entry). Returns the built wasm path, or `None` if the wasm toolchain isn't
-/// available (so the test skips with a clear message rather than failing).
-fn build_component(pkg: &str) -> Option<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let crate_name = pkg.replace('-', "_");
-    let out = Path::new(manifest_dir).join(format!(
-        "packages/{pkg}/target/wasm32-unknown-unknown/release/{crate_name}.wasm"
-    ));
-    let manifest = Path::new(manifest_dir).join(format!("packages/{pkg}/Cargo.toml"));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        // Self-contained actor build: export the memory, no `_start`.
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        Ok(_) if out.exists() => {
-            // Build reported failure but a prior artifact exists — use it.
-            Some(out)
-        }
-        _ => {
-            if out.exists() {
-                Some(out)
-            } else {
-                None
-            }
-        }
-    }
-}
+mod common;
+use common::build_package;
 
 /// Count the memories in a wasm module via walrus (a dependency already present).
 fn memory_count(wasm: &[u8]) -> usize {
@@ -63,29 +21,8 @@ fn memory_count(wasm: &[u8]) -> usize {
 
 #[test]
 fn compose_pair_double_across_two_memories() {
-    let consumer_path = match build_component("comp-app") {
-        Some(p) => p,
-        None => {
-            eprintln!(
-                "SKIP: could not build comp-app for wasm32-unknown-unknown \
-                 (wasm target / cargo unavailable). Build fixtures first."
-            );
-            return;
-        }
-    };
-    let provider_path = match build_component("math-real") {
-        Some(p) => p,
-        None => {
-            eprintln!(
-                "SKIP: could not build math-real for wasm32-unknown-unknown \
-                 (wasm target / cargo unavailable). Build fixtures first."
-            );
-            return;
-        }
-    };
-
-    let consumer = std::fs::read(&consumer_path).expect("read consumer wasm");
-    let provider = std::fs::read(&provider_path).expect("read provider wasm");
+    let consumer = build_package("comp-app");
+    let provider = build_package("math-real");
 
     // `math-real` exports `double` under the bare name `double`.
     let link = Link {
@@ -94,18 +31,7 @@ fn compose_pair_double_across_two_memories() {
         export_name: "double".to_string(),
     };
 
-    let composite = match compose_pair(&consumer, &provider, &link) {
-        Ok(c) => c,
-        Err(e) => {
-            // wasm-merge (binaryen) may be unavailable in a bare CI shell.
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!("compose_pair failed: {e:?}");
-        }
-    };
+    let composite = compose_pair(&consumer, &provider, &link).expect("compose");
 
     // Isolation proof: the composite has exactly two memories.
     assert_eq!(

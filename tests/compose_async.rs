@@ -29,48 +29,11 @@
 use packr::abi::Value;
 use packr::compose::{compose, Component, GraphLink};
 use packr::AsyncRuntime;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// Build one package as a plain self-contained actor wasm (exports its memory,
-/// no entry). Returns the built wasm path, or `None` if the wasm toolchain isn't
-/// available (so the test skips with a clear message rather than failing).
-fn build_component(pkg: &str) -> Option<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let crate_name = pkg.replace('-', "_");
-    let out = Path::new(manifest_dir).join(format!(
-        "packages/{pkg}/target/wasm32-unknown-unknown/release/{crate_name}.wasm"
-    ));
-    let manifest = Path::new(manifest_dir).join(format!("packages/{pkg}/Cargo.toml"));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ => {
-            if out.exists() {
-                Some(out)
-            } else {
-                None
-            }
-        }
-    }
-}
+mod common;
+use common::build_package;
 
 /// Count the memories in a wasm module via walrus.
 fn memory_count(wasm: &[u8]) -> usize {
@@ -78,29 +41,14 @@ fn memory_count(wasm: &[u8]) -> usize {
     module.memories.iter().count()
 }
 
-/// Build the two fixtures, or return `None` (test skips) if the toolchain is
-/// unavailable.
-fn build_all() -> Option<(Vec<u8>, Vec<u8>)> {
-    let app = build_component("comp-app")?;
-    let provider = build_component("comp-async-math")?;
-    Some((
-        std::fs::read(&app).expect("read app wasm"),
-        std::fs::read(&provider).expect("read provider wasm"),
-    ))
+/// Build the two fixtures.
+fn build_all() -> (Vec<u8>, Vec<u8>) {
+    (build_package("comp-app"), build_package("comp-async-math"))
 }
 
 #[tokio::test]
 async fn compose_async_provider_suspends_under_sync_shim() {
-    let (app, provider) = match build_all() {
-        Some(t) => t,
-        None => {
-            eprintln!(
-                "SKIP: could not build fixtures for wasm32-unknown-unknown \
-                 (wasm target / cargo unavailable)."
-            );
-            return;
-        }
-    };
+    let (app, provider) = build_all();
 
     let components = vec![
         Component {
@@ -125,17 +73,7 @@ async fn compose_async_provider_suspends_under_sync_shim() {
         export_name: "double".to_string(),
     }];
 
-    let composite = match compose(components, &links) {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!("compose failed: {e:?}");
-        }
-    };
+    let composite = compose(components, &links).expect("compose");
 
     // Isolation proof: the composite has exactly two memories.
     assert_eq!(
@@ -212,16 +150,7 @@ async fn compose_async_provider_suspends_under_sync_shim() {
 /// dlmalloc reuses the freed chunk every call and the footprint is flat.
 #[tokio::test]
 async fn compose_async_host_bridge_does_not_leak_entry_memory() {
-    let (app, provider) = match build_all() {
-        Some(t) => t,
-        None => {
-            eprintln!(
-                "SKIP: could not build fixtures for wasm32-unknown-unknown \
-                 (wasm target / cargo unavailable)."
-            );
-            return;
-        }
-    };
+    let (app, provider) = build_all();
 
     let components = vec![
         Component {
@@ -243,17 +172,7 @@ async fn compose_async_host_bridge_does_not_leak_entry_memory() {
         export_name: "double".to_string(),
     }];
 
-    let composite = match compose(components, &links) {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!("compose failed: {e:?}");
-        }
-    };
+    let composite = compose(components, &links).expect("compose");
 
     let runtime = AsyncRuntime::new();
     let module = runtime

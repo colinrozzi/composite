@@ -8,45 +8,12 @@
 //! struct-variant `Value` and failed to compile. If this fixture builds, the
 //! generated types and their marshalling are correct.
 
-use std::path::Path;
-use std::process::Command;
+mod common;
+use common::build_package;
 
 #[test]
 fn pact_generated_record_variant_enum_compile() {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let manifest = Path::new(manifest_dir).join("packages/pact-types/Cargo.toml");
-    let out = Path::new(manifest_dir)
-        .join("packages/pact-types/target/wasm32-unknown-unknown/release/pact_types.wasm");
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => {}
-        Ok(s) if !s.success() => panic!(
-            "pact-types fixture failed to compile — the pact! codegen for \
-             record/variant/enum is broken (exit {:?})",
-            s.code()
-        ),
-        _ => {
-            eprintln!(
-                "SKIP: could not build pact-types for wasm32-unknown-unknown \
-                 (wasm target / cargo unavailable)."
-            );
-        }
-    }
+    build_package("pact-types");
 }
 
 /// The `pact!(from "path")` file form: `packages/pact-from-file` sources its Pact
@@ -56,38 +23,5 @@ fn pact_generated_record_variant_enum_compile() {
 /// types.
 #[test]
 fn pact_from_file_path_compiles() {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let manifest = Path::new(manifest_dir).join("packages/pact-from-file/Cargo.toml");
-    let out = Path::new(manifest_dir)
-        .join("packages/pact-from-file/target/wasm32-unknown-unknown/release/pact_from_file.wasm");
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => {}
-        Ok(s) if !s.success() => panic!(
-            "pact-from-file fixture failed to compile — the pact!(from \"path\") \
-             file form is broken (exit {:?})",
-            s.code()
-        ),
-        _ => {
-            eprintln!(
-                "SKIP: could not build pact-from-file for wasm32-unknown-unknown \
-                 (wasm target / cargo unavailable)."
-            );
-        }
-    }
+    build_package("pact-from-file");
 }

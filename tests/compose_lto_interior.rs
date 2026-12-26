@@ -18,39 +18,10 @@
 //! path that used to fail.
 
 use packr::compose::{compose, Component, GraphLink};
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use walrus::{ir::Value as IrValue, ConstExpr, DataKind, Module};
 
-fn build_component(pkg: &str) -> Option<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let crate_name = pkg.replace('-', "_");
-    let out = Path::new(manifest_dir).join(format!(
-        "packages/{pkg}/target/wasm32-unknown-unknown/release/{crate_name}.wasm"
-    ));
-    let manifest = Path::new(manifest_dir).join(format!("packages/{pkg}/Cargo.toml"));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ if out.exists() => Some(out),
-        _ => None,
-    }
-}
+mod common;
+use common::build_package;
 
 /// Rewrite `entry_wasm` so its CGRF metadata sits at a *non-zero* offset within its
 /// data segment, mimicking the LTO-merged `.rodata` layout. Lowering the segment
@@ -98,20 +69,8 @@ fn force_metadata_interior(entry_wasm: &[u8], pad: i32) -> (Vec<u8>, i32) {
 
 #[test]
 fn compose_strips_internalized_import_when_metadata_is_interior() {
-    let entry = match build_component("comp-actor") {
-        Some(p) => std::fs::read(p).expect("read comp-actor wasm"),
-        None => {
-            eprintln!("SKIP: could not build comp-actor (wasm target / cargo unavailable).");
-            return;
-        }
-    };
-    let math = match build_component("math-real") {
-        Some(p) => std::fs::read(p).expect("read math-real wasm"),
-        None => {
-            eprintln!("SKIP: could not build math-real (wasm target / cargo unavailable).");
-            return;
-        }
-    };
+    let entry = build_package("comp-actor");
+    let math = build_package("math-real");
 
     // Force the entry's metadata interior (rel > 0). This is the layout the pre-fix
     // strip could not locate.
@@ -146,17 +105,7 @@ fn compose_strips_internalized_import_when_metadata_is_interior() {
     // DATA_ADDR is interior. Post-fix it locates the segment and slices at `rel`.
     // A wrong `rel` would decode garbage and still error, so reaching `Ok` also
     // proves the interior slice is correct.
-    let composite = match compose(components, &links) {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!("compose over interior-metadata entry failed: {e:?}");
-        }
-    };
+    let composite = compose(components, &links).expect("compose");
 
     // Internalization sanity, checked at the wasm-import level (robust — unlike the
     // static CGRF scan, which assumes the metadata sits at a segment's offset 0 and
