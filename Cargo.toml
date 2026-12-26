@@ -3,13 +3,13 @@ members = [
     "crates/pack-abi",
     "crates/pack-core",
     "crates/pack-wasmtime",
+    "crates/pack-web",
     "crates/pack-derive",
     "crates/pack-guest",
     "crates/pack-guest-macros",
 ]
 exclude = [
     "tools/packr-migrate-v2v3",
-    "crates/pack-web",
     "packages/async-adder",
     "packages/pack-alloc",
     "packages/echo-pic",

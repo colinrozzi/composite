@@ -4,7 +4,7 @@
 //! traits ([`WasmEngine`] / [`WasmInstance`]) and the graph-ABI orchestration
 //! that runs on top of them — with **no dependency on any concrete wasm engine**.
 //! `packr-wasmtime` implements the traits for native execution; `packr-web`
-//! (later) will implement them over the browser's JS `WebAssembly`.
+//! implements them over the browser's JS `WebAssembly`.
 //!
 //! This is the "engine axis" of theater portability. See `docs/engine-axis.md`
 //! for the full design; the short version:

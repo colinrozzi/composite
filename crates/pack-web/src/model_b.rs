@@ -31,10 +31,16 @@ struct Shared {
     next_id: u32,
     /// The at-most-one host future stashed during the current guest call — actors
     /// are sequential (≤1 in-flight host call).
-    new_pending: Option<(u32, BoxFuture<'static, Result<Value, packr_core::host::HostError>>)>,
+    new_pending: Option<(
+        u32,
+        BoxFuture<'static, Result<Value, packr_core::host::HostError>>,
+    )>,
 }
 
 type SharedRef = Rc<RefCell<Shared>>;
+
+/// A host import as JS sees it: `(in_ptr, in_len, out_ptr_slot, out_len_slot) -> tag`.
+type ImportClosure = Closure<dyn Fn(i32, i32, i32, i32) -> i32>;
 
 fn jserr(ctx: &str, e: JsValue) -> EngineError {
     EngineError::Other(format!("{ctx}: {e:?}"))
@@ -54,7 +60,7 @@ pub async fn call_resume(
     // Build the import object: one JS closure per host import that stashes the
     // deferred host-call future (the pump runs it).
     let import_object = Object::new();
-    let mut closures: Vec<Closure<dyn Fn(i32, i32, i32, i32) -> i32>> = Vec::new();
+    let mut closures: Vec<ImportClosure> = Vec::new();
     let interceptor = imports.interceptor().cloned();
     for imp in imports.imports() {
         let host_fn = imp.func.clone();
@@ -79,8 +85,12 @@ pub async fn call_resume(
 
         let ns = ensure_namespace(&import_object, &imp.interface)
             .map_err(|e| jserr("build import namespace", e))?;
-        Reflect::set(&ns, &JsValue::from_str(&imp.function), closure.as_ref().unchecked_ref())
-            .map_err(|e| jserr("set import fn", e))?;
+        Reflect::set(
+            &ns,
+            &JsValue::from_str(&imp.function),
+            closure.as_ref().unchecked_ref(),
+        )
+        .map_err(|e| jserr("set import fn", e))?;
         closures.push(closure);
     }
 
@@ -211,7 +221,7 @@ struct WebResume {
     process: Function,
     resume: Function,
     alloc: Function,
-    _closures: Vec<Closure<dyn Fn(i32, i32, i32, i32) -> i32>>,
+    _closures: Vec<ImportClosure>,
 }
 
 impl WebResume {
@@ -222,7 +232,8 @@ impl WebResume {
             .call1(&JsValue::NULL, &JsValue::from_f64(bytes.len() as f64))
             .map_err(|e| jserr("alloc", e))?
             .as_f64()
-            .ok_or_else(|| CallError::Abi("alloc returned non-number".into()))? as i32;
+            .ok_or_else(|| CallError::Abi("alloc returned non-number".into()))?
+            as i32;
         let view = Uint8Array::new(&self.memory.buffer());
         let src = Uint8Array::new_with_length(bytes.len() as u32);
         src.copy_from(&bytes);
@@ -255,7 +266,9 @@ impl WebResume {
         } else if tag == TAG_PENDING {
             Ok((TAG_PENDING, None))
         } else {
-            Err(EngineError::Other(format!("guest returned error tag {tag}")))
+            Err(EngineError::Other(format!(
+                "guest returned error tag {tag}"
+            )))
         }
     }
 }
