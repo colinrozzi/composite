@@ -4,7 +4,9 @@
 
 use packr::abi::{Value, ValueType};
 use packr::Runtime;
-use std::path::Path;
+
+mod common;
+use common::build_package;
 
 /// A minimal WAT module that exports an `add` function
 const ADD_MODULE: &str = r#"
@@ -412,15 +414,7 @@ fn graph_abi_echo_nested() {
 
 /// Load the Rust-compiled echo package
 fn load_rust_echo_package() -> Vec<u8> {
-    let wasm_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("packages/echo/target/wasm32-unknown-unknown/release/echo_package.wasm");
-    std::fs::read(&wasm_path).unwrap_or_else(|e| {
-        panic!(
-            "Failed to read Rust package at {}: {}. Run: cd packages/echo && cargo build --target wasm32-unknown-unknown --release",
-            wasm_path.display(),
-            e
-        )
-    })
+    build_package("echo")
 }
 
 #[test]
@@ -567,15 +561,7 @@ use packr::runtime::HostImports;
 
 /// Load the Rust-compiled logger package (uses host imports)
 fn load_rust_logger_package() -> Vec<u8> {
-    let wasm_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("packages/logger/target/wasm32-unknown-unknown/release/logger_package.wasm");
-    std::fs::read(&wasm_path).unwrap_or_else(|e| {
-        panic!(
-            "Failed to read logger package at {}: {}. Run: cd packages/logger && cargo build --target wasm32-unknown-unknown --release",
-            wasm_path.display(),
-            e
-        )
-    })
+    build_package("logger")
 }
 
 #[test]
@@ -737,15 +723,7 @@ fn host_imports_clear_logs() {
 
 /// Load the Rust-compiled sexpr package
 fn load_rust_sexpr_package() -> Vec<u8> {
-    let wasm_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("packages/sexpr/target/wasm32-unknown-unknown/release/sexpr_package.wasm");
-    std::fs::read(&wasm_path).unwrap_or_else(|e| {
-        panic!(
-            "Failed to read sexpr package at {}: {}. Run: cd packages/sexpr && cargo build --target wasm32-unknown-unknown --release",
-            wasm_path.display(),
-            e
-        )
-    })
+    build_package("sexpr")
 }
 
 /// Helper to create an SExpr value for testing
