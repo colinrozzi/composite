@@ -17,7 +17,6 @@
 
 - `docs/TYPE-SYSTEM.md` now describes only what exists. The larger design it
   used to describe is in `docs/TYPE-SYSTEM-IDEAS.md`.
-||||||| 758bf0f
 ### Changed
 
 - **`pack_types!`: an unknown type name is a compile error.** A misspelled or
