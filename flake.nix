@@ -24,6 +24,10 @@
           targets = [ "wasm32-unknown-unknown" ];
         };
 
+        # Runs the packr-web tests (crates/pack-web) in Node. Must be the same version
+        # as wasm-bindgen in Cargo.lock; the runner refuses a mismatch.
+        wasmBindgenCli = pkgs.wasm-bindgen-cli_0_2_108;
+
         buildInputs = with pkgs; [
           rustToolchain
           pkg-config
@@ -48,12 +52,17 @@
             cargo-edit
             cargo-expand
             wasm-pack
+            wasmBindgenCli
+            nodejs
             wasmtime
             gh
           ];
 
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
           RUST_BACKTRACE = "1";
+
+          # `cargo test --target wasm32-unknown-unknown` runs its tests in Node.
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER = "wasm-bindgen-test-runner";
 
           shellHook = ''
             echo "Pack development environment"
@@ -63,6 +72,7 @@
             echo "  cargo build                        - Build packr runtime"
             echo "  cargo test --workspace             - Run all tests"
             echo "  cargo test -p packr-abi --features derive  - Run derive tests"
+            echo "  cargo test -p packr-web --target wasm32-unknown-unknown  - Run browser backend tests (Node)"
             echo "  cargo clippy --workspace           - Lint"
             echo "  nix run .#test                     - Run full test suite"
             echo "  nix run .#pr                       - Create PR from jj revision"
@@ -101,13 +111,13 @@
           meta = with pkgs.lib; {
             description = "A WebAssembly package runtime with extended WIT support for recursive types";
             homepage = "https://github.com/colinrozzi/pack";
-            license = licenses.mit;
+            license = with licenses; [ mit asl20 ];
           };
         };
 
         packages.packr = self.packages.${system}.default;
 
-        # Run full test suite (workspace + derive tests)
+        # Run full test suite (workspace + derive + browser backend tests)
         packages.test = pkgs.writeShellScriptBin "pack-test" ''
           set -e
           echo "Running workspace tests..."
@@ -115,6 +125,11 @@
           echo ""
           echo "Running derive tests..."
           cargo test -p packr-abi --features derive
+          echo ""
+          echo "Running browser backend tests (in Node)..."
+          PATH="${pkgs.nodejs}/bin:$PATH" \
+            CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="${wasmBindgenCli}/bin/wasm-bindgen-test-runner" \
+            cargo test -p packr-web --target wasm32-unknown-unknown
           echo ""
           echo "All tests passed!"
         '';
@@ -138,6 +153,15 @@
           esac
 
           NEW="$MAJOR.$MINOR.$PATCH"
+
+          # Refuse before changing anything: the notes are part of the release.
+          # (tests/changelog.rs checks the same for a version bumped by hand.)
+          if ! ${pkgs.gnugrep}/bin/grep -qF "## v$NEW (" CHANGELOG.md; then
+            echo "CHANGELOG.md has no entry for v$NEW. Rename '## Unreleased' to"
+            echo "'## v$NEW ($(date +%F))', or add that heading and its notes, then try again."
+            exit 1
+          fi
+
           echo "Bumping $CURRENT -> $NEW"
 
           # Update workspace version in root Cargo.toml

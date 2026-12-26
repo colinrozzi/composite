@@ -128,10 +128,10 @@ See [docs/INTERFACE-HASHING.md](docs/INTERFACE-HASHING.md) for details.
 | Crate | Description |
 |---|---|
 | `packr` | Host runtime, composition, and the `packr` and `pact` CLIs |
-| `packr-core` | Engine-neutral host runtime, for embedding Pack on another engine |
-| `packr-wasmtime` | The wasmtime backend for `packr-core` |
-| `packr-web` | The browser backend for `packr-core` (not published) |
 | `packr-abi` | Shared ABI types (`Value`, `GraphValue` derive) — `no_std` compatible |
+| `packr-core` | Environment-agnostic runtime: the wasm-backend traits and the graph-ABI call path |
+| `packr-wasmtime` | Native backend (wasmtime) |
+| `packr-web` | Browser backend (JS `WebAssembly`), tested in Node; not on crates.io yet |
 | `packr-derive` | Derive macros for automatic Value conversion |
 | `packr-guest` | Guest-side helpers for writing WASM packages |
 | `packr-guest-macros` | Proc macros (`#[export]`, `#[import]`, `pack_types!`) |
