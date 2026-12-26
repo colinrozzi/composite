@@ -1,6 +1,9 @@
 # Component composition (packr's Component-Model equivalent)
 
-Status: **design / M1 in progress.** Rust-first.
+Status: **shipped** as `packr compose` and `packr::compose`. Milestones 1 to 3 (two
+components, N components with a manifest, async host calls) are done. Rust and
+Granite components compose. The sections below keep the design order, so
+"Roadmap after M1" is partly done, as marked there.
 
 ## Goal
 
@@ -129,10 +132,10 @@ composite).
 
 ## Roadmap after M1
 
-1. Async shims (step 3 can await — same pattern as the host-call path; the epoch
+1. **Not needed**, see Milestone 3. Async shims (step 3 can await — same pattern as the host-call path; the epoch
    guardrail keeps a runaway in any wired instance killable).
 2. A single-file composite artifact / packaging.
-3. A second language: a Graph-ABI codec + a `pact codegen` backend for it,
+3. **Done with Granite**, except the `pact codegen` part. A second language: a Graph-ABI codec + a `pact codegen` backend for it,
    composed with a Rust component — the moment "any language that produces wasm
    interoperates" becomes real rather than aspirational.
 

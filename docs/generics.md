@@ -69,10 +69,8 @@ so a generic type Just Works. packr ships the *machinery*, not a data-structure
 library: you write your own `OrSet<T>`, `Either<T, E>`, etc. and derive
 `GraphValue` on them.
 
-> Known gap: a generic `Option<T>` *field* is not yet supported — packr's
-> `Option<T>` decode goes through a separate `FromValue` trait (to avoid a
-> coherence clash) rather than `TryFrom<Value>`. Concrete `Option<Foo>` fields
-> are unaffected.
+A generic `Option<T>` field works like any other: fields are decoded through
+`FromValue`, which covers `Option`. (Before 0.13.1 they were not supported.)
 
 ## Generic interfaces + composition
 

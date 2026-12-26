@@ -1,5 +1,7 @@
 # Composite Design Document
 
+> **Early design.** This is the original design, from when Pack was called Composite. The problem, the Pact dialect and the graph ABI still hold. The execution parts are out of date: Pack runs on wasmtime, not wasmi, and packages are combined with `packr compose` (see [component-composition.md](component-composition.md)). For how to use Pack, start with the [README](../README.md).
+
 ## Problem Statement
 
 The WebAssembly Component Model provides a powerful foundation for building composable, sandboxed software components. However, its interface definition language (WIT) has a notable limitation: **no support for recursive types**.
@@ -386,18 +388,18 @@ Serialization overhead vs fixed-layout ABI:
 - [x] Rust package examples (echo, logger)
 - [x] Packages calling host imports
 
-### Phase 4: In Progress
-- [ ] Package-to-package linking
+### Phase 4
+- [x] Package-to-package linking (`packr compose`)
 - [ ] More host functions (file I/O, networking)
 - [ ] Resource types (handles for host objects)
 - [ ] Async/streaming for large values
 - [ ] Performance optimization
 
 ### Phase 5: Ecosystem
-- [ ] Bindgen for Rust (derive macros)
+- [x] Bindgen for Rust (derive macros)
 - [ ] Bindgen for other languages
-- [ ] Integration with Theater
-- [ ] Integration with Wisp
+- [x] Integration with Theater
+- [x] Integration with Wisp
 
 ## MVP Definition (Draft)
 
