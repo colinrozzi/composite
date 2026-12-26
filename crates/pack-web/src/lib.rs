@@ -5,10 +5,17 @@
 //! `wasm-bindgen-futures`. Same traits as `packr-wasmtime`, different substrate —
 //! the graph-ABI orchestration in `packr-core` runs on top unchanged.
 //!
-//! Scope (v1): the **execution cluster** (host → guest) for self-contained
-//! actors — compile, instantiate, call exports, touch memory. Host imports and
-//! the default `pack:alloc` need async wasm imports (JSPI) and are the next
-//! slice.
+//! Two ways to run an actor:
+//!
+//! - [`WebEngine`] / [`WebInstance`] — the **execution cluster** (host → guest) for
+//!   self-contained actors: compile, instantiate, call exports, touch memory.
+//!   `instantiate` rejects host imports for now.
+//! - [`call_resume`] — an actor **with host imports**, sync or async, under the
+//!   pending/resume async ABI (`docs/async-abi.md`). It needs no JSPI, but it
+//!   instantiates afresh for each call, so no guest state carries over.
+//!
+//! The tests run in Node: `cargo test -p packr-web --target wasm32-unknown-unknown`
+//! inside `nix develop`.
 
 use std::sync::Arc;
 
@@ -133,10 +140,12 @@ impl WasmInstance for WebInstance {
         }
 
         // wasm calls are synchronous in JS.
-        let result = func.apply(&JsValue::NULL, &js_args).map_err(|e| EngineError::Call {
-            name: name.to_string(),
-            reason: format!("{e:?}"),
-        })?;
+        let result = func
+            .apply(&JsValue::NULL, &js_args)
+            .map_err(|e| EngineError::Call {
+                name: name.to_string(),
+                reason: format!("{e:?}"),
+            })?;
 
         // A single numeric return, or undefined (no return → empty).
         let mut out = Vec::new();

@@ -67,6 +67,7 @@ jobs:
         run: |
           nix develop --command cargo test --workspace
           nix develop --command cargo test -p packr-abi --features derive
+          nix develop --command cargo test -p packr-web --target wasm32-unknown-unknown
 
       - name: Publish packr-derive
         run: nix develop --command cargo publish --allow-dirty -p packr-derive
