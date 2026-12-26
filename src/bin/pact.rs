@@ -175,11 +175,7 @@ fn print_interface_summary(interface: &PactInterface, indent: usize) {
 
     // Print type params
     for tp in &interface.type_params {
-        if let Some(ref constraint) = tp.constraint {
-            println!("{}  type {}: {}", prefix, tp.name, constraint);
-        } else {
-            println!("{}  type {}", prefix, tp.name);
-        }
+        println!("{}  type {}", prefix, tp.name);
     }
 
     // Print types

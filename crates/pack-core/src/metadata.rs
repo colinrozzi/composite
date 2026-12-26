@@ -998,7 +998,9 @@ fn decode_variant_type(value: Value, type_defs: &mut Vec<TypeDef>) -> Result<Typ
     }
 }
 
-/// Decode the `type-params` metadata field (a list of `{name, constraint}`).
+/// Decode the `type-params` metadata field (a list of `{name}`). Packages built
+/// with packr 0.25 or earlier also have a `constraint` in each, which was never
+/// checked and is ignored.
 fn decode_type_param_list(val: Value) -> Result<Vec<TypeParam>, MetadataError> {
     let items = match val {
         Value::List { items, .. } => items,
@@ -1011,23 +1013,11 @@ fn decode_type_param_list(val: Value) -> Result<Vec<TypeParam>, MetadataError> {
     let mut params = Vec::with_capacity(items.len());
     for item in items {
         if let Value::Record { fields, .. } = item {
-            let mut name = String::new();
-            let mut constraint = String::new();
             for (n, v) in fields {
-                match (n.as_str(), v) {
-                    ("name", Value::String(s)) => name = s,
-                    ("constraint", Value::String(s)) => constraint = s,
-                    _ => {}
+                if let ("name", Value::String(name)) = (n.as_str(), v) {
+                    params.push(TypeParam::new(name));
                 }
             }
-            params.push(TypeParam::new(
-                name,
-                if constraint.is_empty() {
-                    None
-                } else {
-                    Some(constraint)
-                },
-            ));
         }
     }
     Ok(params)

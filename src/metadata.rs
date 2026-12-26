@@ -1394,18 +1394,11 @@ fn encode_param_value(param: &Param) -> Value {
     }
 }
 
-/// Encode an interface-level generic type parameter. The optional constraint is
-/// stored as a plain string (empty = none) to avoid Option marshalling.
+/// Encode an interface-level generic type parameter.
 fn encode_type_param_value(tp: &crate::types::TypeParam) -> Value {
     Value::Record {
         type_name: "TypeParam".to_string(),
-        fields: vec![
-            ("name".to_string(), Value::String(tp.name.clone())),
-            (
-                "constraint".to_string(),
-                Value::String(tp.constraint.clone().unwrap_or_default()),
-            ),
-        ],
+        fields: vec![("name".to_string(), Value::String(tp.name.clone()))],
     }
 }
 
@@ -1429,7 +1422,9 @@ fn type_params_field(arena: &Arena) -> Option<(String, Value)> {
     ))
 }
 
-/// Decode the `type-params` metadata field (a list of `{name, constraint}`).
+/// Decode the `type-params` metadata field (a list of `{name}`). Packages built
+/// with packr 0.25 or earlier also have a `constraint` in each, which was never
+/// checked and is ignored.
 fn decode_type_param_list(val: Value) -> Result<Vec<crate::types::TypeParam>, MetadataError> {
     let items = match val {
         Value::List { items, .. } => items,
@@ -1442,23 +1437,11 @@ fn decode_type_param_list(val: Value) -> Result<Vec<crate::types::TypeParam>, Me
     let mut params = Vec::with_capacity(items.len());
     for item in items {
         if let Value::Record { fields, .. } = item {
-            let mut name = String::new();
-            let mut constraint = String::new();
             for (n, v) in fields {
-                match (n.as_str(), v) {
-                    ("name", Value::String(s)) => name = s,
-                    ("constraint", Value::String(s)) => constraint = s,
-                    _ => {}
+                if let ("name", Value::String(name)) = (n.as_str(), v) {
+                    params.push(crate::types::TypeParam::new(name));
                 }
             }
-            params.push(crate::types::TypeParam::new(
-                name,
-                if constraint.is_empty() {
-                    None
-                } else {
-                    Some(constraint)
-                },
-            ));
         }
     }
     Ok(params)
@@ -2730,7 +2713,7 @@ mod tests {
     fn interface_type_params_survive_metadata_roundtrip() {
         let iface = crate::parser::parse_pact(
             "interface storage {
-                type t: serializable
+                type t
                 exports {
                     get: func() -> t
                     set: func(value: t)
@@ -2743,10 +2726,6 @@ mod tests {
         // to_arena must carry the interface-level generic parameter.
         assert_eq!(arena.type_params.len(), 1);
         assert_eq!(arena.type_params[0].name, "t");
-        assert_eq!(
-            arena.type_params[0].constraint.as_deref(),
-            Some("serializable")
-        );
 
         let bytes = encode_metadata_with_hashes(&arena).expect("encode");
         let decoded = decode_metadata_with_hashes(&bytes).expect("decode");
@@ -2755,6 +2734,28 @@ mod tests {
         assert_eq!(decoded.arena.type_params, arena.type_params);
         // ...and the extra field does not disturb the export signatures.
         assert!(!decoded.export_hashes.is_empty());
+    }
+
+    #[test]
+    fn type_param_constraint_in_older_metadata_is_ignored() {
+        // Packages built with packr 0.25 or earlier have a `constraint` too.
+        let old = Value::List {
+            elem_type: crate::abi::ValueType::Record("type-param".to_string()),
+            items: vec![Value::Record {
+                type_name: "type-param".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String("s".to_string())),
+                    (
+                        "constraint".to_string(),
+                        Value::String("serializable".to_string()),
+                    ),
+                ],
+            }],
+        };
+        assert_eq!(
+            decode_type_param_list(old).expect("decode"),
+            [crate::types::TypeParam::new("s")]
+        );
     }
 
     #[test]

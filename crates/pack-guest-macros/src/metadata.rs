@@ -20,13 +20,10 @@ pub struct FuncSig {
     pub results: Vec<TypeDesc>,
 }
 
-/// An interface-level generic type parameter (e.g. `type s: serializable`),
-/// embedded so composition can tell which signature type-references are generic
-/// parameters. The constraint is an interface name the concrete type must
-/// satisfy (carried, not yet enforced).
+/// An interface-level generic type parameter (e.g. `type s`), embedded so
+/// composition can tell which signature type-references are generic parameters.
 pub struct TypeParam {
     pub name: String,
-    pub constraint: Option<String>,
 }
 
 /// A type descriptor for metadata encoding.
@@ -448,8 +445,7 @@ pub fn encode_metadata(
     // Interface-level generic parameters. Emitted only when present, so a
     // non-generic package encodes byte-identically to before this field existed.
     // Format matches the host decoder (`decode_type_param_list` in
-    // pack/src/metadata.rs): a list of `{name, constraint}` records with an
-    // empty constraint string meaning "none".
+    // pack/src/metadata.rs): a list of `{name}` records.
     if !type_params.is_empty() {
         fields.push((
             "type-params".into(),
@@ -471,13 +467,7 @@ pub fn encode_metadata(
 fn type_param_to_value(tp: &TypeParam) -> Value {
     Value::Record {
         type_name: "type-param".into(),
-        fields: vec![
-            ("name".into(), Value::String(tp.name.clone())),
-            (
-                "constraint".into(),
-                Value::String(tp.constraint.clone().unwrap_or_default()),
-            ),
-        ],
+        fields: vec![("name".into(), Value::String(tp.name.clone()))],
     }
 }
 

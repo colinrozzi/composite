@@ -5,7 +5,7 @@
 //! Pact features:
 //! - First-class interfaces with imports/exports
 //! - Metadata annotations (@name: Type = value)
-//! - Generic type parameters with interface constraints
+//! - Generic type parameters
 //! - Nested interfaces for namespacing
 
 use super::{Arena, Case, Field, Function, Param, ParseError, Type, TypeDef};
@@ -56,9 +56,8 @@ impl PactInterface {
 
     /// Convert this PactInterface to an Arena representation.
     ///
-    /// Note: Metadata and type parameters are not included in Arena
-    /// (they're Pact-specific). Use `metadata()` and `type_params`
-    /// directly if you need them.
+    /// Note: Metadata is not included in Arena (it's Pact-specific). Use
+    /// `metadata` directly if you need it.
     pub fn to_arena(&self) -> Arena {
         let mut arena = Arena::new(&self.name);
 
@@ -68,7 +67,7 @@ impl PactInterface {
         arena.type_params = self
             .type_params
             .iter()
-            .map(|tp| crate::types::TypeParam::new(tp.name.clone(), tp.constraint.clone()))
+            .map(|tp| crate::types::TypeParam::new(tp.name.clone()))
             .collect();
 
         // Add type definitions
@@ -99,12 +98,6 @@ impl PactInterface {
                             new_child.add_function(Function::new(name));
                             imports_arena.add_child(new_child);
                         }
-                    }
-                    PactImport::TypeConstraint { param, interface } => {
-                        // Type constraints are stored in type_params, not arena
-                        // But we can add them as a special marker
-                        let constraint_arena = Arena::new(format!("{}:{}", param, interface));
-                        imports_arena.add_child(constraint_arena);
                     }
                 }
             }
@@ -184,8 +177,6 @@ pub enum MetadataValue {
 pub struct TypeParam {
     /// Parameter name
     pub name: String,
-    /// Constraint (interface this type must satisfy)
-    pub constraint: Option<String>,
 }
 
 /// A use declaration for bringing types into scope.
@@ -212,8 +203,6 @@ pub enum PactImport {
     Interface(String),
     /// Import a specific item: `logger.log`
     Item { interface: String, name: String },
-    /// Type parameter constraint: `T: Serializable`
-    TypeConstraint { param: String, interface: String },
 }
 
 /// An export declaration.
@@ -1111,13 +1100,13 @@ fn parse_type_item(parser: &mut Parser) -> Result<TypeItem, ParseError> {
         )));
     }
 
-    // Check for type parameter constraint: `type T: Constraint`
+    // A constraint would be a promise nothing checks, so it isn't accepted.
     if parser.accept_symbol(':') {
         let constraint = parser.expect_ident()?;
-        return Ok(TypeItem::TypeParam(TypeParam {
-            name,
-            constraint: Some(constraint),
-        }));
+        return Err(ParseError::ConstrainedTypeParam {
+            param: name,
+            constraint,
+        });
     }
 
     // Check for type alias: `type Foo = bar`
@@ -1126,11 +1115,8 @@ fn parse_type_item(parser: &mut Parser) -> Result<TypeItem, ParseError> {
         return Ok(TypeItem::TypeDef(TypeDef::alias(name, ty)));
     }
 
-    // Just a type parameter with no constraint
-    Ok(TypeItem::TypeParam(TypeParam {
-        name,
-        constraint: None,
-    }))
+    // Just a name: a type parameter
+    Ok(TypeItem::TypeParam(TypeParam { name }))
 }
 
 /// Parse an optional generic parameter list following a type name:
@@ -1281,16 +1267,6 @@ fn parse_imports_block(
         }
 
         let first = parser.expect_ident()?;
-
-        // Type constraint: `T: Constraint`
-        if parser.accept_symbol(':') {
-            let constraint = parser.expect_ident()?;
-            interface.imports.push(PactImport::TypeConstraint {
-                param: first,
-                interface: constraint,
-            });
-            continue;
-        }
 
         // Item import: `logger.log`
         if parser.accept_symbol('.') {
@@ -1549,7 +1525,7 @@ mod tests {
     fn parse_generic_interface() {
         let src = r#"
             interface storage {
-                type T: Serializable;
+                type T;
 
                 exports {
                     get: func() -> T;
@@ -1561,10 +1537,18 @@ mod tests {
         let interface = parse_pact(src).expect("parse");
         assert_eq!(interface.type_params.len(), 1);
         assert_eq!(interface.type_params[0].name, "T");
+    }
+
+    #[test]
+    fn type_param_constraint_is_an_error() {
+        let err = parse_pact("interface storage { type t: serializable }").unwrap_err();
         assert_eq!(
-            interface.type_params[0].constraint,
-            Some("Serializable".to_string())
+            err.to_string(),
+            "`type t: serializable`: a type parameter can't be constrained; write `type t`"
         );
+
+        let imports = "interface storage { imports { t: serializable } }";
+        assert!(parse_pact(imports).is_err());
     }
 
     #[test]

@@ -1826,19 +1826,23 @@ fn parse_and_encode_metadata(input: &str) -> Result<Vec<u8>, String> {
     let mut type_params: Vec<metadata::TypeParam> = Vec::new();
 
     while !parser.is_eof() {
-        // Interface-level generic parameter: `type s: constraint`. Distinguished
-        // from a `type s = ...` alias by the `:` in third position (a generic
-        // alias `type s<a> = ...` has `<` there instead). We define this syntax
-        // to mirror the host pact convention.
-        if parser.peek_n_is_ident(0, "type") && parser.peek_n_is_symbol(2, ':') {
+        // Interface-level generic parameter: `type s`, told apart from an alias
+        // (`type s = ...`, `type s<a> = ...`) by the token after the name. A
+        // constraint would be a promise nothing checks, so it isn't accepted.
+        if parser.peek_n_is_ident(0, "type")
+            && !parser.peek_n_is_symbol(2, '=')
+            && !parser.peek_n_is_symbol(2, '<')
+        {
             parser.accept_ident("type");
             let name = parser.expect_ident().map_err(|e| e.to_string())?;
-            parser.expect_symbol(':').map_err(|e| e.to_string())?;
-            let constraint = parser.expect_ident().map_err(|e| e.to_string())?;
-            type_params.push(metadata::TypeParam {
-                name,
-                constraint: Some(constraint),
-            });
+            if parser.accept_symbol(':') {
+                let constraint = parser.expect_ident().map_err(|e| e.to_string())?;
+                return Err(format!(
+                    "`type {name}: {constraint}`: a type parameter can't be constrained; \
+                     write `type {name}`"
+                ));
+            }
+            type_params.push(metadata::TypeParam { name });
             parser.accept_symbol(',');
             parser.accept_symbol(';');
             continue;
@@ -2352,9 +2356,9 @@ mod tests {
     // Interface-level generics (M4-guest): embed type_params in __pack_types
     // ========================================================================
 
-    /// The decoded `type-params` field, as a list of (name, constraint) pairs,
-    /// mirroring exactly what the host `decode_type_param_list` reads.
-    fn decoded_type_params(bytes: &[u8]) -> Vec<(String, String)> {
+    /// The names in the decoded `type-params` field, read as the host's
+    /// `decode_type_param_list` does.
+    fn decoded_type_params(bytes: &[u8]) -> Vec<String> {
         let val = packr_abi::decode(bytes).expect("decode metadata");
         let packr_abi::Value::Record { fields, .. } = val else {
             panic!("expected record");
@@ -2369,18 +2373,12 @@ mod tests {
             };
             for item in items {
                 if let packr_abi::Value::Record { fields, .. } = item {
-                    let mut n = String::new();
-                    let mut c = String::new();
                     for (fname, fval) in fields {
+                        assert_eq!(fname, "name", "a parameter is only a name");
                         if let packr_abi::Value::String(s) = fval {
-                            match fname.as_str() {
-                                "name" => n = s,
-                                "constraint" => c = s,
-                                _ => {}
-                            }
+                            out.push(s);
                         }
                     }
-                    out.push((n, c));
                 }
             }
         }
@@ -2389,13 +2387,19 @@ mod tests {
 
     #[test]
     fn embeds_interface_type_params() {
-        // `type s: serializable` at the top level declares an interface-level
-        // generic; a function signature then uses it.
-        let src = "type s: serializable\nexports { get: func() -> s }";
+        // `type s` at the top level declares an interface-level generic; a
+        // function signature then uses it.
+        let src = "type s\nexports { get: func() -> s }";
         let bytes = parse_and_encode_metadata(src).expect("parse generic interface");
+        assert_eq!(decoded_type_params(&bytes), ["s"]);
+    }
+
+    #[test]
+    fn type_param_constraint_is_an_error() {
+        let src = "type s: serializable\nexports { get: func() -> s }";
         assert_eq!(
-            decoded_type_params(&bytes),
-            vec![("s".to_string(), "serializable".to_string())]
+            parse_and_encode_metadata(src).unwrap_err(),
+            "`type s: serializable`: a type parameter can't be constrained; write `type s`"
         );
     }
 
@@ -2543,10 +2547,9 @@ mod tests {
     fn value_and_interface_params_still_resolve() {
         parse_and_encode_metadata("exports { f: func(x: value) -> value }").expect("value");
 
-        let bytes = parse_and_encode_metadata(
-            "type s: serializable record st { inner: s } exports { f: func(x: st) }",
-        )
-        .expect("param in record");
+        let bytes =
+            parse_and_encode_metadata("type s record st { inner: s } exports { f: func(x: st) }")
+                .expect("param in record");
         assert!(String::from_utf8_lossy(&bytes).contains("TypeRef"));
     }
 }

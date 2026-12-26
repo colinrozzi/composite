@@ -2,7 +2,7 @@
 //!
 //! Composes TWO components:
 //!   - `gen-node` (entry): imports the `sm` interface GENERICALLY, over an
-//!     interface-level parameter `s` (`type s: serializable`), and exports
+//!     interface-level parameter `s` (`type s`), and exports
 //!     `run(n) = sm.apply(n)`.
 //!   - `gen-sm`: exports the SAME `sm` interface with `s` pinned to `s64`,
 //!     `apply(x) = x + 1`.

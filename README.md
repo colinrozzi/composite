@@ -62,6 +62,9 @@ variant lit {
 }
 ```
 
+See [docs/TYPE-SYSTEM.md](docs/TYPE-SYSTEM.md) for the whole type system, and
+[docs/generics.md](docs/generics.md) for generics.
+
 ## Architecture
 
 ```

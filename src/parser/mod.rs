@@ -41,6 +41,10 @@ pub enum ParseError {
     UndefinedType(String),
     #[error("Self reference used outside of a type definition")]
     SelfRefOutsideType,
+    #[error(
+        "`type {param}: {constraint}`: a type parameter can't be constrained; write `type {param}`"
+    )]
+    ConstrainedTypeParam { param: String, constraint: String },
 }
 
 // ============================================================================
