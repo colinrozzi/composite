@@ -275,7 +275,7 @@ pack/
 - [x] Interface Hashing — Merkle-tree hashes for O(1) compatibility checking
 - [x] Runtime Composition — package A imports & calls package B (separate memories, wired at load)
 - [x] PIC Dynamic Linking — a package + the in-wasm allocator share one memory (the shared-memory substrate)
-- [ ] PIC Composition — N packages share one memory (specced: [`docs/pic-composition.md`](docs/pic-composition.md))
+- [ ] PIC Composition — N packages share one memory (specced: [`docs/history/pic-composition.md`](docs/history/pic-composition.md))
 - [ ] Static Composition — merge composed packages into a single passable `.wasm`
 
 ## Related Projects

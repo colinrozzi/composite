@@ -1,6 +1,8 @@
 # Embedded Type Metadata
 
-## Status: Proposed
+> **History.** Built: every package embeds `__pack_types`. This is the proposal, so details differ. See [the index](README.md).
+
+## Status: built (this is the original proposal)
 
 ## Summary
 
