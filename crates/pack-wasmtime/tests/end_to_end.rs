@@ -4,11 +4,8 @@
 //!
 //! Packages are built fresh from the workspace so the guest's `packr-abi` always
 //! matches `packr-core`'s (a prebuilt fixture would go stale on any wire change).
-//! Built with `--export-memory --no-entry` they export their own memory. Tests
-//! skip (rather than fail) if the wasm toolchain is unavailable.
+//! Built with `--export-memory --no-entry` they export their own memory.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -18,46 +15,15 @@ use packr_core::{
 };
 use packr_wasmtime::WasmtimeEngine;
 
-/// Build `packages/<pkg_dir>` to a self-contained actor wasm and return the path
-/// to `<wasm_name>.wasm`, or `None` if the wasm toolchain isn't available.
-fn build_pkg(pkg_dir: &str, wasm_name: &str) -> Option<PathBuf> {
-    // CARGO_MANIFEST_DIR = crates/pack-wasmtime; packages live at the repo root.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let manifest = root.join(format!("packages/{pkg_dir}/Cargo.toml"));
-    let out = root.join(format!(
-        "packages/{pkg_dir}/target/wasm32-unknown-unknown/release/{wasm_name}.wasm"
-    ));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ => None,
-    }
-}
+#[path = "../../../tests/common/mod.rs"]
+mod common;
+use common::build_package;
 
 /// A self-contained actor (imports nothing) — exercises the execution cluster.
 /// `math-real` exports `double`, where `double(S64(n)) = 2n`.
 #[tokio::test]
 async fn self_contained_actor_roundtrips_through_the_backend() {
-    let Some(wasm_path) = build_pkg("math-real", "math_real") else {
-        eprintln!("SKIP: wasm32 toolchain unavailable");
-        return;
-    };
-    let wasm = std::fs::read(&wasm_path).expect("read the built wasm");
+    let wasm = build_package("math-real");
 
     let engine = WasmtimeEngine::new();
     let module = engine.compile(&wasm).await.expect("compile");
@@ -83,11 +49,7 @@ async fn self_contained_actor_roundtrips_through_the_backend() {
 /// (input marshalled out, host fn invoked, output guest-allocated back).
 #[tokio::test]
 async fn host_import_actor_runs_through_the_backend() {
-    let Some(wasm_path) = build_pkg("adder-pic", "adder_pic_package") else {
-        eprintln!("SKIP: wasm32 toolchain unavailable");
-        return;
-    };
-    let wasm = std::fs::read(&wasm_path).expect("read the built wasm");
+    let wasm = build_package("adder-pic");
 
     let engine = WasmtimeEngine::new();
     let module = engine.compile(&wasm).await.expect("compile");
@@ -157,11 +119,7 @@ impl CallInterceptor for Recorder {
 /// calls on the guest → export path.
 #[tokio::test]
 async fn export_interceptor_records_calls() {
-    let Some(wasm_path) = build_pkg("math-real", "math_real") else {
-        eprintln!("SKIP: wasm32 toolchain unavailable");
-        return;
-    };
-    let wasm = std::fs::read(&wasm_path).expect("read the built wasm");
+    let wasm = build_package("math-real");
 
     let engine = WasmtimeEngine::new();
     let module = engine.compile(&wasm).await.expect("compile");
@@ -203,11 +161,7 @@ impl CallInterceptor for Replay {
 
 #[tokio::test]
 async fn export_interceptor_replays_without_calling_guest() {
-    let Some(wasm_path) = build_pkg("math-real", "math_real") else {
-        eprintln!("SKIP: wasm32 toolchain unavailable");
-        return;
-    };
-    let wasm = std::fs::read(&wasm_path).expect("read the built wasm");
+    let wasm = build_package("math-real");
 
     let engine = WasmtimeEngine::new();
     let module = engine.compile(&wasm).await.expect("compile");

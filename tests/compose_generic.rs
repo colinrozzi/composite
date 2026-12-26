@@ -20,40 +20,9 @@
 use packr::abi::Value;
 use packr::compose::{compose, Component, GraphLink};
 use packr::runtime::Runtime;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
-/// Build one fixture package to wasm, or `None` if the toolchain is unavailable
-/// (so the test skips with a clear message rather than failing).
-fn build_component(pkg: &str) -> Option<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let crate_name = pkg.replace('-', "_");
-    let out = Path::new(manifest_dir).join(format!(
-        "packages/{pkg}/target/wasm32-unknown-unknown/release/{crate_name}.wasm"
-    ));
-    let manifest = Path::new(manifest_dir).join(format!("packages/{pkg}/Cargo.toml"));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ if out.exists() => Some(out),
-        _ => None,
-    }
-}
+mod common;
+use common::build_package;
 
 /// Count the memories in a wasm module via walrus.
 fn memory_count(wasm: &[u8]) -> usize {
@@ -63,19 +32,8 @@ fn memory_count(wasm: &[u8]) -> usize {
 
 #[test]
 fn compose_generic_node_with_concrete_sm() {
-    let (node, sm) = match (build_component("gen-node"), build_component("gen-sm")) {
-        (Some(n), Some(s)) => (
-            std::fs::read(n).expect("read gen-node wasm"),
-            std::fs::read(s).expect("read gen-sm wasm"),
-        ),
-        _ => {
-            eprintln!(
-                "SKIP: could not build generic fixtures for wasm32-unknown-unknown \
-                 (wasm target / cargo unavailable)."
-            );
-            return;
-        }
-    };
+    let node = build_package("gen-node");
+    let sm = build_package("gen-sm");
 
     let components = vec![
         Component {
@@ -100,20 +58,8 @@ fn compose_generic_node_with_concrete_sm() {
     // The load-bearing assertion: this compose must SUCCEED even though the
     // node imports `sm` generically and gen-sm exports it concretely. Without
     // compose-time unification the differing interface hashes would reject it.
-    let composite = match compose(components, &links) {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!(
-                "generic compose failed — reconciliation should have bound s := s64 \
-                 and accepted the link: {e:?}"
-            );
-        }
-    };
+    let composite = compose(components, &links)
+        .expect("the generic import binds s := s64 and the link is accepted");
 
     // Isolation preserved: two components, two memories.
     assert_eq!(

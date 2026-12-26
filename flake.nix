@@ -50,6 +50,7 @@
             wasm-pack
             wasmtime
             gh
+            binaryen # `packr compose` runs `wasm-merge`
           ];
 
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";

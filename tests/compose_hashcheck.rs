@@ -10,43 +10,9 @@
 //!     callee at runtime).
 
 use packr::compose::{compose, Component, GraphLink};
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn build_component(pkg: &str) -> Option<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let crate_name = pkg.replace('-', "_");
-    let out = Path::new(manifest_dir).join(format!(
-        "packages/{pkg}/target/wasm32-unknown-unknown/release/{crate_name}.wasm"
-    ));
-    let manifest = Path::new(manifest_dir).join(format!("packages/{pkg}/Cargo.toml"));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ if out.exists() => Some(out),
-        _ => None,
-    }
-}
-
-fn read(pkg: &str) -> Option<Vec<u8>> {
-    let p = build_component(pkg)?;
-    Some(std::fs::read(p).expect("read wasm"))
-}
+mod common;
+use common::build_package;
 
 fn app_math_link() -> Vec<GraphLink> {
     vec![GraphLink {
@@ -75,30 +41,14 @@ fn components(app: Vec<u8>, provider: Vec<u8>) -> Vec<Component> {
 
 #[test]
 fn matching_interface_hashes_compose_ok() {
-    let (Some(app), Some(good)) = (read("comp-app"), read("math-real")) else {
-        eprintln!("SKIP: fixtures unavailable (wasm target / cargo).");
-        return;
-    };
+    let (app, good) = (build_package("comp-app"), build_package("math-real"));
 
-    match compose(components(app, good), &app_math_link()) {
-        Ok(_) => {} // matching hashes: the link is accepted.
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!("compose of matching interfaces must succeed, got: {e:?}");
-        }
-    }
+    compose(components(app, good), &app_math_link()).expect("matching interfaces compose");
 }
 
 #[test]
 fn mismatched_interface_hashes_are_rejected() {
-    let (Some(app), Some(wrong)) = (read("comp-app"), read("math-wrong")) else {
-        eprintln!("SKIP: fixtures unavailable (wasm target / cargo).");
-        return;
-    };
+    let (app, wrong) = (build_package("comp-app"), build_package("math-wrong"));
 
     let err = match compose(components(app, wrong), &app_math_link()) {
         Ok(_) => panic!(

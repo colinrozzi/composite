@@ -15,70 +15,26 @@
 use packr::abi::Value;
 use packr::compose::{compose, Component, GraphLink};
 use packr::runtime::Runtime;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn build_component(pkg: &str) -> Option<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let crate_name = pkg.replace('-', "_");
-    let out = Path::new(manifest_dir).join(format!(
-        "packages/{pkg}/target/wasm32-unknown-unknown/release/{crate_name}.wasm"
-    ));
-    let manifest = Path::new(manifest_dir).join(format!("packages/{pkg}/Cargo.toml"));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ if out.exists() => Some(out),
-        _ => None,
-    }
-}
+mod common;
+use common::build_package;
 
 #[test]
 fn import_from_decodes_a_result_return_without_a_shim() {
-    // `math-result` (a plain `#[export]` provider) compiles under both the old and
-    // fixed macro, so it is our toolchain probe. `comp-result-app` compiles ONLY
-    // under the fixed macro. So: both build → run the test; probe builds but the
-    // import-side fixture does NOT → hard FAILURE (the regression, not a missing
-    // toolchain); neither builds → toolchain absent → skip.
-    let prov = build_component("math-result");
-    let app = build_component("comp-result-app");
-    let (app, prov) = match (app, prov) {
-        (Some(app), Some(prov)) => (app, prov),
-        (None, Some(_)) => panic!(
-            "REGRESSION: comp-result-app failed to compile while math-result built — \
-             `#[import_from]` cannot decode a `Result` return. It must decode via \
-             `FromValue`, not `TryFrom<Value>`."
-        ),
-        _ => {
-            eprintln!("SKIP: wasm toolchain unavailable (math-result did not build).");
-            return;
-        }
-    };
+    // `comp-result-app` only compiles if `#[import_from]` decodes a `Result`
+    // return through `FromValue`, not `TryFrom<Value>`.
+    let prov = build_package("math-result");
+    let app = build_package("comp-result-app");
 
     let components = vec![
         Component {
             name: "app".to_string(),
-            wasm: std::fs::read(app).expect("read app wasm"),
+            wasm: app,
             entry: true,
         },
         Component {
             name: "mathr".to_string(),
-            wasm: std::fs::read(prov).expect("read provider wasm"),
+            wasm: prov,
             entry: false,
         },
     ];
@@ -90,17 +46,7 @@ fn import_from_decodes_a_result_return_without_a_shim() {
         export_name: "checked".to_string(),
     }];
 
-    let composite = match compose(components, &links) {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!("compose failed: {e:?}");
-        }
-    };
+    let composite = compose(components, &links).expect("compose");
 
     let runtime = Runtime::new();
     let module = runtime.load_module(&composite).expect("load composite");

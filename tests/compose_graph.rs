@@ -17,46 +17,10 @@
 use packr::abi::Value;
 use packr::compose::{compose, Component, GraphLink};
 use packr::runtime::Runtime;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Build one package as a plain self-contained actor wasm (exports its memory,
-/// no entry). Returns the built wasm path, or `None` if the wasm toolchain isn't
-/// available (so the test skips with a clear message rather than failing).
-fn build_component(pkg: &str) -> Option<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let crate_name = pkg.replace('-', "_");
-    let out = Path::new(manifest_dir).join(format!(
-        "packages/{pkg}/target/wasm32-unknown-unknown/release/{crate_name}.wasm"
-    ));
-    let manifest = Path::new(manifest_dir).join(format!("packages/{pkg}/Cargo.toml"));
-
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--manifest-path",
-            manifest.to_str().unwrap(),
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .env(
-            "RUSTFLAGS",
-            "-C link-arg=--export-memory -C link-arg=--no-entry",
-        )
-        .status();
-
-    match status {
-        Ok(s) if s.success() && out.exists() => Some(out),
-        _ => {
-            if out.exists() {
-                Some(out)
-            } else {
-                None
-            }
-        }
-    }
-}
+mod common;
+use common::build_package;
 
 /// Count the memories in a wasm module via walrus.
 fn memory_count(wasm: &[u8]) -> usize {
@@ -64,17 +28,13 @@ fn memory_count(wasm: &[u8]) -> usize {
     module.memories.iter().count()
 }
 
-/// Build the three fixtures, or return `None` (test skips) if the toolchain is
-/// unavailable.
-fn build_all() -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-    let app = build_component("comp-app2")?;
-    let math = build_component("math-real")?;
-    let util = build_component("comp-util")?;
-    Some((
-        std::fs::read(&app).expect("read app wasm"),
-        std::fs::read(&math).expect("read math wasm"),
-        std::fs::read(&util).expect("read util wasm"),
-    ))
+/// Build the three fixtures.
+fn build_all() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    (
+        build_package("comp-app2"),
+        build_package("math-real"),
+        build_package("comp-util"),
+    )
 }
 
 /// Load the composite, call `run(21)`, assert `43`.
@@ -99,16 +59,7 @@ fn assert_runs(composite: &[u8]) {
 
 #[test]
 fn compose_graph_three_components_two_links() {
-    let (app, math, util) = match build_all() {
-        Some(t) => t,
-        None => {
-            eprintln!(
-                "SKIP: could not build fixtures for wasm32-unknown-unknown \
-                 (wasm target / cargo unavailable)."
-            );
-            return;
-        }
-    };
+    let (app, math, util) = build_all();
 
     let components = vec![
         Component {
@@ -144,17 +95,7 @@ fn compose_graph_three_components_two_links() {
         },
     ];
 
-    let composite = match compose(components, &links) {
-        Ok(c) => c,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("wasm-merge") || msg.contains("binaryen") {
-                eprintln!("SKIP: {msg}");
-                return;
-            }
-            panic!("compose failed: {e:?}");
-        }
-    };
+    let composite = compose(components, &links).expect("compose");
 
     // Isolation proof: exactly three memories.
     assert_eq!(
@@ -171,35 +112,28 @@ fn compose_graph_three_components_two_links() {
 /// fixtures, run `packr compose <manifest> -o <out>`, and validate the output.
 #[test]
 fn compose_graph_via_manifest_cli() {
-    // Ensure fixtures are built (so the paths exist) or skip.
-    if build_all().is_none() {
-        eprintln!("SKIP: fixtures unavailable for the manifest/CLI path.");
-        return;
-    }
+    let (app, math, util) = build_all();
+    let dir = std::env::temp_dir().join(format!("packr-compose-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create a temp dir");
+    std::fs::write(dir.join("app.wasm"), app).expect("write app wasm");
+    std::fs::write(dir.join("math.wasm"), math).expect("write math wasm");
+    std::fs::write(dir.join("util.wasm"), util).expect("write util wasm");
+    let manifest_path = dir.join("compose.toml");
+    let out_path = dir.join("composite.wasm");
 
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let pkgs = Path::new(manifest_dir).join("packages");
-    let tmp = std::env::temp_dir();
-    let manifest_path = tmp.join(format!(
-        "packr-compose-manifest-{}.toml",
-        std::process::id()
-    ));
-    let out_path = tmp.join(format!("packr-compose-cli-out-{}.wasm", std::process::id()));
-
-    let manifest = format!(
-        r#"
+    let manifest = r#"
 [[component]]
 name = "app"
-wasm = "{app}"
+wasm = "app.wasm"
 entry = true
 
 [[component]]
 name = "math"
-wasm = "{math}"
+wasm = "math.wasm"
 
 [[component]]
 name = "util"
-wasm = "{util}"
+wasm = "util.wasm"
 
 [[link]]
 consumer = "app"
@@ -212,42 +146,26 @@ consumer = "app"
 import = "util.inc"
 provider = "util"
 export = "inc"
-"#,
-        app = pkgs
-            .join("comp-app2/target/wasm32-unknown-unknown/release/comp_app2.wasm")
-            .display(),
-        math = pkgs
-            .join("math-real/target/wasm32-unknown-unknown/release/math_real.wasm")
-            .display(),
-        util = pkgs
-            .join("comp-util/target/wasm32-unknown-unknown/release/comp_util.wasm")
-            .display(),
-    );
+"#;
     std::fs::write(&manifest_path, manifest).expect("write manifest");
 
-    // Run the CLI via `cargo run --bin packr`.
-    let status = Command::new(env!("CARGO_BIN_EXE_packr"))
+    let output = Command::new(env!("CARGO_BIN_EXE_packr"))
         .args([
             "compose",
             manifest_path.to_str().unwrap(),
             "-o",
             out_path.to_str().unwrap(),
         ])
-        .status()
+        .output()
         .expect("run packr compose");
-
-    let _ = std::fs::remove_file(&manifest_path);
-
-    if !status.success() {
-        let _ = std::fs::remove_file(&out_path);
-        // wasm-merge may be unavailable in a bare shell — treat as skip only if
-        // the output was never produced (composition itself failing on toolchain).
-        eprintln!("SKIP: `packr compose` exited non-zero (wasm-merge/binaryen missing?)");
-        return;
-    }
+    assert!(
+        output.status.success(),
+        "packr compose failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let composite = std::fs::read(&out_path).expect("read cli composite");
-    let _ = std::fs::remove_file(&out_path);
+    let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(
         memory_count(&composite),
