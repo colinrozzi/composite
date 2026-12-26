@@ -967,6 +967,7 @@ dependencies = [
  "packr-core",
  "tokio",
  "wasmtime",
+ "wat",
 ]
 
 [[package]]

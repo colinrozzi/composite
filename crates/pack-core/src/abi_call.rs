@@ -64,9 +64,11 @@ where
     let input_bytes = encode(input).map_err(|e| CallError::Abi(format!("{e:?}")))?;
 
     // Allocate the input buffer in guest memory; fall back to the fixed buffer
-    // if the guest exports no allocator.
+    // if the guest exports no allocator. A trap in the allocator is a trap in the
+    // call: nothing more may run in the instance.
     let (in_ptr, dynamic_input) = match pack_alloc(inst, input_bytes.len()).await {
         Ok(ptr) => (ptr, true),
+        Err(e @ EngineError::Call { .. }) => return Err(e.into()),
         Err(_) => (INPUT_BUFFER_OFFSET, false),
     };
     inst.write_memory(in_ptr, &input_bytes)?;
@@ -113,8 +115,9 @@ where
     Ok(value)
 }
 
-/// Call the guest `__pack_alloc(size) -> ptr`. Errors (including a missing
-/// export) let the caller fall back to the fixed input buffer.
+/// Call the guest `__pack_alloc(size) -> ptr`. An [`EngineError::Call`] means it
+/// trapped; any other error (such as a missing export) lets the caller fall back
+/// to the fixed input buffer.
 async fn pack_alloc<I>(inst: &mut I, size: usize) -> Result<usize, EngineError>
 where
     I: WasmInstance + ?Sized,

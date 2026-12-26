@@ -172,16 +172,17 @@ struct WasmtimeResume {
 
 impl WasmtimeResume {
     /// Guest-allocate + write `value`; returns its ptr.
-    async fn write_input(&mut self, value: &Value) -> Result<i32, CallError> {
-        let bytes = packr_core::abi::encode(value).map_err(|e| CallError::Abi(format!("{e:?}")))?;
+    async fn write_input(&mut self, value: &Value) -> Result<i32, packr_core::EngineError> {
+        let bytes = packr_core::abi::encode(value)
+            .map_err(|e| packr_core::EngineError::Other(format!("{e:?}")))?;
         let ptr = self
             .alloc
             .call_async(&mut self.store, bytes.len() as i32)
             .await
-            .map_err(|e| werr(&e))?;
+            .map_err(|e| crate::call_error("__pack_alloc", &e))?;
         self.memory
             .write(&mut self.store, ptr as usize, &bytes)
-            .map_err(|e| CallError::Abi(e.to_string()))?;
+            .map_err(|e| packr_core::EngineError::Other(e.to_string()))?;
         Ok(ptr)
     }
 
@@ -220,10 +221,7 @@ impl ResumeTarget for WasmtimeResume {
         input: &Value,
         registry: &mut CompletionRegistry,
     ) -> Result<(i32, Option<Value>), packr_core::EngineError> {
-        let in_ptr = self
-            .write_input(input)
-            .await
-            .map_err(|e| packr_core::EngineError::Other(e.to_string()))?;
+        let in_ptr = self.write_input(input).await?;
         let in_len = encoded_len(input)?;
         let tag = self
             .process
@@ -237,10 +235,7 @@ impl ResumeTarget for WasmtimeResume {
                 ),
             )
             .await
-            .map_err(|e| packr_core::EngineError::Call {
-                name: name.to_string(),
-                reason: e.to_string(),
-            })?;
+            .map_err(|e| crate::call_error(name, &e))?;
         self.drain_into(registry);
         finish(self, tag)
     }
@@ -251,10 +246,7 @@ impl ResumeTarget for WasmtimeResume {
         result: Value,
         registry: &mut CompletionRegistry,
     ) -> Result<(i32, Option<Value>), packr_core::EngineError> {
-        let res_ptr = self
-            .write_input(&result)
-            .await
-            .map_err(|e| packr_core::EngineError::Other(e.to_string()))?;
+        let res_ptr = self.write_input(&result).await?;
         let res_len = encoded_len(&result)?;
         let tag = self
             .resume
@@ -269,10 +261,7 @@ impl ResumeTarget for WasmtimeResume {
                 ),
             )
             .await
-            .map_err(|e| packr_core::EngineError::Call {
-                name: "__pack_resume".to_string(),
-                reason: e.to_string(),
-            })?;
+            .map_err(|e| crate::call_error("__pack_resume", &e))?;
         self.drain_into(registry);
         finish(self, tag)
     }
@@ -302,8 +291,4 @@ fn encoded_len(value: &Value) -> Result<i32, packr_core::EngineError> {
     let bytes = packr_core::abi::encode(value)
         .map_err(|e| packr_core::EngineError::Other(format!("{e:?}")))?;
     Ok(bytes.len() as i32)
-}
-
-fn werr(e: &wasmtime::Error) -> CallError {
-    CallError::Engine(packr_core::EngineError::Other(e.to_string()))
 }

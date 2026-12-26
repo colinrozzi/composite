@@ -58,7 +58,8 @@ impl From<i64> for Val {
 
 /// Errors from the backend layer. Deliberately string-carrying at the seam:
 /// each backend's native error (wasmtime `Trap`, a JS exception) is stringified
-/// here so `packr-core` never depends on a backend's error type.
+/// here so `packr-core` never depends on a backend's error type. What kind of trap
+/// it was survives as a [`TrapKind`].
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error("failed to compile module: {0}")]
@@ -70,8 +71,16 @@ pub enum EngineError {
     #[error("no export named '{0}'")]
     ExportNotFound(String),
 
-    #[error("call to '{name}' failed: {reason}")]
-    Call { name: String, reason: String },
+    /// A call into the guest did not return, almost always because the guest
+    /// trapped. Its state may then be half-written.
+    #[error("call to '{name}' failed{}: {reason}", trap_suffix(.trap))]
+    Call {
+        name: String,
+        reason: String,
+        /// Which trap it was, or `None` if the backend can't say (`packr-web`
+        /// never can) or the engine refused the call before the guest ran.
+        trap: Option<TrapKind>,
+    },
 
     #[error("guest memory access out of bounds: offset {offset}, len {len}")]
     MemoryOutOfBounds { offset: usize, len: usize },
@@ -82,6 +91,42 @@ pub enum EngineError {
     #[error("guest allocation failed for {0} bytes")]
     AllocFailed(usize),
 
+    #[error("{0}")]
+    Other(String),
+}
+
+fn trap_suffix(trap: &Option<TrapKind>) -> String {
+    trap.as_ref()
+        .map(|kind| format!(" ({kind})"))
+        .unwrap_or_default()
+}
+
+/// Why a guest trapped.
+///
+/// Wasm has no trap for running out of memory: `memory.grow` returns -1, and what
+/// follows is up to the guest. A Rust guest usually panics, which is
+/// [`TrapKind::Unreachable`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TrapKind {
+    /// The guest ran `unreachable`; a panic in a Rust guest ends this way.
+    #[error("unreachable")]
+    Unreachable,
+
+    /// The deadline passed (see [`WasmInstance::set_deadline`]).
+    #[error("deadline")]
+    Deadline,
+
+    #[error("memory access out of bounds")]
+    MemoryOutOfBounds,
+
+    #[error("stack overflow")]
+    StackOverflow,
+
+    #[error("integer division by zero")]
+    DivisionByZero,
+
+    /// Any other trap, in the engine's words.
     #[error("{0}")]
     Other(String),
 }

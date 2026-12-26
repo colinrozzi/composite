@@ -295,6 +295,7 @@ impl ResumeTarget for WebResume {
             .map_err(|e| EngineError::Call {
                 name: name.to_string(),
                 reason: format!("{e:?}"),
+                trap: None,
             })?;
         self.drain_into(registry);
         self.finish(tag)
@@ -322,6 +323,7 @@ impl ResumeTarget for WebResume {
             .map_err(|e| EngineError::Call {
                 name: "__pack_resume".to_string(),
                 reason: format!("{e:?}"),
+                trap: None,
             })?;
         self.drain_into(registry);
         self.finish(tag)
