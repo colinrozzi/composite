@@ -129,6 +129,9 @@ See [docs/INTERFACE-HASHING.md](docs/INTERFACE-HASHING.md) for details.
 |---|---|
 | `packr` | Host-side runtime (CLI + library) |
 | `packr-abi` | Shared ABI types (`Value`, `GraphValue` derive) — `no_std` compatible |
+| `packr-core` | Environment-agnostic runtime: the wasm-backend traits and the graph-ABI call path |
+| `packr-wasmtime` | Native backend (wasmtime) |
+| `packr-web` | Browser backend (JS `WebAssembly`), tested in Node; not on crates.io yet |
 | `packr-derive` | Derive macros for automatic Value conversion |
 | `packr-guest` | Guest-side helpers for writing WASM packages |
 | `packr-guest-macros` | Proc macros (`#[export]`, `#[import]`, `pack_types!`) |
@@ -250,6 +253,9 @@ pack/
 │   └── runtime/            # WASM execution and host binding
 ├── crates/
 │   ├── pack-abi/           # packr-abi: shared ABI types (no_std)
+│   ├── pack-core/          # packr-core: environment-agnostic runtime
+│   ├── pack-wasmtime/      # packr-wasmtime: native backend
+│   ├── pack-web/           # packr-web: browser backend
 │   ├── pack-derive/        # packr-derive: GraphValue derive macro
 │   ├── pack-guest/         # packr-guest: guest helpers
 │   └── pack-guest-macros/  # packr-guest-macros: proc macros
@@ -275,7 +281,7 @@ pack/
 - [x] Interface Hashing — Merkle-tree hashes for O(1) compatibility checking
 - [x] Runtime Composition — package A imports & calls package B (separate memories, wired at load)
 - [x] PIC Dynamic Linking — a package + the in-wasm allocator share one memory (the shared-memory substrate)
-- [ ] PIC Composition — N packages share one memory (specced: [`docs/pic-composition.md`](docs/pic-composition.md))
+- [ ] PIC Composition — N packages share one memory (specced: [`docs/history/pic-composition.md`](docs/history/pic-composition.md))
 - [ ] Static Composition — merge composed packages into a single passable `.wasm`
 
 ## Related Projects

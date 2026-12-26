@@ -1,7 +1,14 @@
 # The pending/resume async-ABI — async host calls on any engine
 
-**Status:** scope / design proposal · **Owner:** pack-dev · **Input:** theater-dev (id=293) + Colin
+**Status:** built, shipped in 0.24.0 · **Owner:** pack-dev · **Input:** theater-dev (id=293) + Colin
 **Builds on:** `docs/engine-axis.md` (this is how the §4.2 host-import cluster works across *all* backends)
+
+> **What was built, and where it differs from the plan below:**
+> - The protocol works on wasmtime and in the browser. Guests use `setup_async_guest!`, `#[async_export]` and `#[async_import]`, with `Value -> Value` signatures.
+> - The tags are `ERROR` = -1, `READY` = 0 and `PENDING` = 1 (§9.1).
+> - An actor has **at most one** host call in flight, and a second one panics. That replaces the registry and join of §5 and §9.3, and makes replay order trivial.
+> - Every host call is deferred to the pump, which runs the interceptor around it. The handler no longer polls once and answers inline.
+> - There is no JSPI driver.
 
 ## 1. The problem
 

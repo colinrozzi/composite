@@ -1,5 +1,7 @@
 # Package Linking Design Exploration
 
+> **History.** `CompositionBuilder` was removed in 0.9.0. See [the index](README.md) for what replaced it.
+
 > **Note (2026-07-12):** this is the level-1 design — *runtime* composition with a
 > cross-memory bridge (each package its own memory), which shipped as
 > `CompositionBuilder`. The shared-memory (PIC) evolution is specced in

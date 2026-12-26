@@ -3,7 +3,7 @@
 //! This is the **execution cluster** (host → guest) from `docs/engine-axis.md`
 //! §4.1: compile a module, instantiate it, call its exports, and touch its
 //! linear memory. Everything here is backend-agnostic; `packr-wasmtime` and
-//! (later) `packr-web` implement it. The graph-ABI orchestration in
+//! `packr-web` implement it. The graph-ABI orchestration in
 //! [`crate`] runs *on top* of these primitives and never names a concrete
 //! engine.
 //!

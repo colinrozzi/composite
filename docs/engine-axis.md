@@ -1,13 +1,19 @@
 # The Engine Axis — making packr environment-agnostic
 
-**Status:** design ratified, pre-code · **Owner:** pack-dev · **Reviewers:** Colin (direction), theater-dev (host consumer)
+**Status:** built, shipped in 0.24.0 · **Owner:** pack-dev · **Reviewers:** Colin (direction), theater-dev (host consumer)
 **Companion:** theater's `docs/portability-runtime.md` (the *concurrency* axis; this doc is its *engine* counterpart)
+
+> **What was built, and where it differs from the plan below:**
+> - `packr-core`, `packr-wasmtime` and `packr-web` exist as described. `packr-web` is in the repo but not published.
+> - `packr` did **not** become a facade over them. It keeps its own wasmtime runtime, including the sync `Runtime` and its 32 KB host-return buffer (§4.5, §4.6).
+> - Host functions do have a `MaybeSend` seam, chosen by target architecture (`crates/pack-core/src/host.rs`). The engine traits have no `Send` bound, as planned.
+> - Async host calls on engines that cannot suspend a wasm stack are covered in [async-abi.md](async-abi.md).
 
 > **Decisions locked (2026-09-06, Colin):**
 > - **async-first** — the sync `Runtime` / `func_typed` / fixed-32 KB-return path is *removed*, not ported. No compatibility audit: we design for the target, not for today's consumers.
 > - **crate-per-backend** — a backend-free core crate + one crate per backend.
 > - **no compile cache in v1** — dropped for now; reintroduced once the stack runs end to end.
-> - **naming (pack-dev's call):** `packr-core` (agnostic runtime + traits), `packr-wasmtime` (native backend), `packr-web` (browser backend, later); the top `packr` crate becomes a default-wasmtime facade so existing `packr::…` consumers don't move. See §4.6.
+> - **naming (pack-dev's call):** `packr-core` (agnostic runtime + traits), `packr-wasmtime` (native backend), `packr-web` (browser backend); the top `packr` crate becomes a default-wasmtime facade so existing `packr::…` consumers don't move. See §4.6.
 >
 > **Decision locked (2026-09-07, Colin):**
 > - **host-import store-data model: capture-based** — a host fn is `Fn(Value) -> async Result<Value>` that captures its own state; no typed store `T` threaded through the engine. Guest business state lives in the wasm (in-module-state), so the only host-side state is capability plumbing — natural to capture, no type-safety lost, browser-portable. See §4.2.
@@ -163,7 +169,7 @@ packr-core      (new)      the environment-agnostic runtime:
                              - CallInterceptor (moved here, unchanged)
                            depends only on pack-abi. No wasmtime, no JS.
 packr-wasmtime  (new)      implements the traits over wasmtime. Native.
-packr-web       (new,later) implements the traits over JS WebAssembly (js-sys/web-sys). Browser.
+packr-web       (new)      implements the traits over JS WebAssembly (js-sys/web-sys). Browser.
 packr           (exists)   CLI + convenience facade: re-exports packr-core and defaults the backend to
                            packr-wasmtime, so existing `packr::…` consumers (theater) don't move.
 ```

@@ -61,3 +61,21 @@ jobs:
 
       - name: Derive tests
         run: nix develop --command cargo test -p packr-abi --features derive
+
+  web:
+    name: Browser backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: DeterminateSystems/nix-installer-action@main
+
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+
+      # packr-web is a workspace member, but its code and tests only mean
+      # anything on wasm32. The dev shell's runner executes the tests in Node.
+      - name: Clippy (wasm32)
+        run: nix develop --command cargo clippy -p packr-web --target wasm32-unknown-unknown --all-targets -- -D warnings
+
+      - name: Test (wasm32, in Node)
+        run: nix develop --command cargo test -p packr-web --target wasm32-unknown-unknown

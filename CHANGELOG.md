@@ -1,5 +1,79 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **`pack_types!`: an unknown type name is a compile error.** A misspelled or
+  undeclared type used to become `value` silently, so the package published the
+  wrong interface and hash. The error names the type and where it is used. A type
+  declared *after* the block or function that uses it is refused too. **This can
+  stop a package that built before from building**, and fixing it changes that
+  package's interface hash, because the old one was wrong. (#146)
+
+### Added
+
+- **`packr --version` and `pact --version`.** The flake now reads its version from
+  `Cargo.toml`, so nix no longer names the package with an old one. (#147)
+- **Licence files.** `LICENSE-MIT` and `LICENSE-APACHE` are in the repo and in
+  each published crate.
+
+### Fixed
+
+- **`compose`: a link wires the import of the consumer it names.** When two
+  components imported the same function, a link could be attached to the other
+  one's import, giving wrong answers or a trap. An unlinked import of a function
+  that another component links now stays with the host, and a second link for an
+  import that is already wired is refused. (#145)
+
+## v0.25.3 (2026-12-11)
+
+### Fixed
+
+- **`compose`: a refused host call leaves the component usable.** When the host
+  refused a call that a non-entry component made through its bridge, the bridge
+  read result slots the host had never written. It trapped, and later calls in
+  the same instance failed too. The refusal now comes back to the component as
+  the host's status, with an empty result. (#142)
+- **`compose`: result slots are zeroed before every bridged call**, for links
+  between components as well as host calls. A provider that answers with an error
+  and writes no result no longer traps the link. An error message the provider
+  does write still reaches the consumer. (#143)
+
+## v0.25.2 (2026-12-08)
+
+### Fixed
+
+- **`compose`: a host function that both the entry and another component import
+  serves both.** The entry's own calls were sent through the other component's
+  bridge, so the host read their arguments from the wrong memory. (#140)
+
+## v0.25.1 (2026-12-07)
+
+### Added
+
+- **`packr_abi::decode_shared`** decodes a graph in which a node is referenced
+  more than once, within `MAX_SHARED_EXPANSION` (64) values per input node. (#138)
+
+### Changed
+
+- **Decoding has limits.** `decode`, `decode_with_limits` and `decode_prefix` now
+  refuse a value or type tag nested more than `MAX_DECODE_DEPTH` (256) deep, and a
+  graph that references a node more than once. No Pack encoder writes shared
+  nodes, so only hand-made graphs need `decode_shared`. (#138)
+
+### Fixed
+
+- **Crafted input can no longer abort the host while decoding.** Counts are
+  checked against the bytes that are left before anything is allocated. A guest
+  could previously ask for hundreds of gigabytes with one count, overflow the
+  stack with deep nesting, or expand shared nodes exponentially. (#138)
+- **`compose` accepts components that use bulk memory or tail calls**, as Rust and
+  Granite components do. `wasm-merge` was only told about multi-memory, and
+  refused them. (#136)
+- **`compose` keeps interface hashes and their order when it strips an
+  internalized import** from the composite's metadata. (#137)
+
 ## v0.25.0 (2026-11-17)
 
 ### Added
@@ -17,6 +91,57 @@
   `Value::List { elem_type: U8, items: [Value::U8 ..] }`. Code that matched the
   `List` form after a decode must match `Value::Bytes` (or use `as_bytes()`).
   Encoding either form still works.
+
+## v0.24.2 (2026-11-11)
+
+### Changed
+
+- **`packr-wasmtime`: the wasm stack is 8 MiB**, up from wasmtime's default of
+  512 KiB, so guests that recurse deeply (Wisp's evaluator) get about 16 times the
+  depth. Stack pages are only touched as deep as a call goes, so resident memory
+  did not change when measured. (#134)
+
+### Added
+
+- **`tools/packr-migrate-v2v3`** rewrites a stored CGRF blob from wire format v2 to
+  v3 (see v0.22.0). It is in the repo only, not published. (#133)
+
+## v0.24.1 (2026-09-12)
+
+### Fixed
+
+- **A guest panic is a wasm trap.** The panic handler of `setup_guest!` used to
+  loop forever, so the host call never returned and nothing reported the failure.
+  Rebuild guests against this version to get the trap. (#132)
+
+## v0.24.0 (2026-09-08)
+
+The runtime no longer depends on one wasm engine. The `packr` crate's own runtime
+and the guest ABI are unchanged.
+
+### Added
+
+- **`packr-core`** — the engine-neutral runtime: the `WasmEngine` / `WasmInstance`
+  traits, calls with `Value`s, host functions as closures that capture their own
+  state, and the call interceptor for record and replay. (#128, #130)
+- **`packr-wasmtime`** — the native backend for `packr-core`. (#128)
+- **`packr-web`** — a backend for the browser's `WebAssembly`. In the repo, not
+  published. (#128, #130)
+- **Async host calls on any engine.** A guest can park itself on a host call and
+  be resumed through `__pack_resume`, so the engine need not suspend its stack.
+  Guests use `setup_async_guest!`, `#[async_export]` and `#[async_import]`, with
+  `Value -> Value` signatures. An actor has at most one host call in flight; a
+  second one fails loudly. (#128, #129, #130)
+- **`packr_core::metadata`** reads a package's types and interface hashes from its
+  wasm bytes, without instantiating it (`metadata_from_module`,
+  `metadata_with_hashes_from_module`). (#131)
+- **`packr_abi::decode_prefix`** decodes a value from the start of a longer
+  buffer. (#131)
+
+### Changed
+
+- The Pact type model (`types`) moved from `packr` to `packr-abi`, behind its `std`
+  feature. `packr` re-exports it. (#131)
 
 ## v0.23.0 (2026-08-30)
 
